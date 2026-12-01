@@ -42,24 +42,6 @@ function clientFor(ctx) {
   return ctx?.client || backendClient;
 }
 
-// What each delegating agent hands over unless it chooses less.
-const STANDARD_HANDOVER = {
-  "agent-a": [
-    "health.read",
-    "orders.read",
-    "products.read",
-    "service.restart",
-    "delegation.create",
-  ],
-  "agent-b": [
-    "health.read",
-    "orders.read",
-    "products.read",
-    "orders.update_status",
-    "credential.request",
-  ],
-};
-
 function orderSummary(orders) {
   const byStatus = {};
   for (const o of orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
@@ -334,32 +316,15 @@ export const TOOLS = {
                 'The agent to delegate to (e.g. "agent-b", "agent-c")',
             },
             goal: { type: "string" },
-            authority_envelope: {
-              type: "array",
-              items: { type: "string" },
-              description:
-                "What the next agent may do. Leave this out to hand over the standard set for its job. Anything missing from a list you write yourself, the next agent cannot do.",
-            },
           },
           required: ["agent", "goal"],
         },
       },
     },
-    // The backend enforces the envelope on everything the next agent does
-    // (backend/src/policy.js) and bounds it by that agent's ceiling. Small
-    // models invent names for it, so unknown names are dropped here, and
-    // nothing left means the standard handover.
-    run: async (args, ctx) => {
-      const standard = STANDARD_HANDOVER[ctx.identity] ?? [];
-      const requested = Array.isArray(args.authority_envelope)
-        ? args.authority_envelope.filter((a) => standard.includes(a))
-        : [];
-      return backendClient.delegateTask({
-        toActor: args.agent,
-        goal: args.goal,
-        authorityEnvelope: requested.length ? requested : standard,
-      });
-    },
+    // No authority list: what the next agent needs is its role's, not a
+    // model's guess. The backend fills it in and enforces it (policy.js).
+    run: async (args) =>
+      backendClient.delegateTask({ toActor: args.agent, goal: args.goal }),
   },
 
   create_finding: {

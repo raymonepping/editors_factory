@@ -25,7 +25,7 @@ services:
   # See compose/identity/identity-secrets/entrypoint.sh for why this is
   # a one-shot init container rather than a persistent Vault Agent.
   identity-secrets-init:
-    image: docker.io/hashicorp/vault-enterprise:2.1.0-ent
+    image: docker.io/hashicorp/vault-enterprise:2.1.1-ent
     container_name: factory-identity-secrets-init
     entrypoint: ["/bin/sh", "/init/entrypoint.sh"]
     environment:

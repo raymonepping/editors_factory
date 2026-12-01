@@ -40,7 +40,7 @@ Be precise about what the task-id check actually proves. Sentinel evaluates only
 
 Sentinel does not inspect an HTTP header here. Live testing showed that Vault's Sentinel request object does not expose request headers for this purpose. Token metadata is the enforced mechanism.
 
-Hard-mandatory Sentinel policy does not constrain the cluster's own root token — live testing against this Vault install confirmed the root token bypasses both endpoint governing policies here, `require-agent-c-for-db-creds` included. That is why routine Vault administration (every Terraform apply after the first, and the entitlement check) uses a separate, narrowly-scoped, periodic `vault-admin` token instead of the root token — see [Operations](operations.md#vault-maintenance). The root token itself is reserved for initial cluster bootstrap, not treated as a standing operational credential.
+Hard-mandatory Sentinel policy does not constrain the cluster's own root token — live testing against this Vault install confirmed the root token bypasses both endpoint governing policies here, `require-agent-c-for-db-creds` included. That is why routine Vault administration (every Terraform apply after the first, and the entitlement check) uses a separate, narrowly-scoped, periodic `vault-admin` token instead of the root token — see [Operations](operations.md#vault-maintenance). The root token itself is reserved for initial cluster bootstrap, not treated as a standing operational credential. Two helpers still use it: `scripts/vault-status.sh` (Raft peers) and `scripts/vault-backup.sh` (snapshots); moving them needs two more paths in the `vault-admin` policy, which only the root token can change.
 
 ### Dynamic database identities
 
@@ -109,7 +109,10 @@ used only at the moment a human clicks Authorize in the dashboard and
 never held standing. The backend, not the human, performs the actual
 Vault calls — no human session ever holds a Vault credential either,
 the same boundary `security/authority-model.md` already draws for
-agents.
+agents. That also means the API holds both sides: it asks for the
+credential, and it has the authorizer's AppRole login. Vault records the
+approval; that a person clicked is the API's own control. A production
+setup would let the person approve with an identity of their own.
 
 Two findings from building this, live-verified rather than assumed:
 
@@ -253,7 +256,9 @@ Vault-facing at all — see "Why agents do not hold Vault credentials
 directly" in `security/authority-model.md`), it is narrowly scoped to
 one policy, has a 90-day TTL with a documented renewal procedure (not
 eternal), and the root token it could otherwise have depended on was
-already eliminated in `01_06`. SPIFFE would remove that one remaining
+already eliminated in `01_06`. (The rotator that renews it has an
+AppRole `secret_id` of its own with no expiry: something has to start
+the chain, and it can only mint and destroy `factory-api` secret-ids.) SPIFFE would remove that one remaining
 static secret in favor of an identity re-attested on every login — a
 real improvement in the abstract, but for a single-node local
 demonstration, the infrastructure it requires is disproportionate to

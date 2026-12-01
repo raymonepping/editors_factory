@@ -25,19 +25,15 @@ podman info --format 'Podman server
   rootless={{.Host.Security.Rootless}}
   storage={{.Store.GraphRoot}}'
 
-if command -v podman-compose >/dev/null 2>&1; then
-  compose_provider=podman-compose
-  echo "Compose provider"
-  echo "  $compose_provider"
-  PODMAN_COMPOSE_PROVIDER="$compose_provider" podman compose version
-elif [ -n "${PODMAN_COMPOSE_PROVIDER:-}" ]; then
-  echo "Compose provider"
-  echo "  $PODMAN_COMPOSE_PROVIDER"
-  podman compose version
-else
-  echo "Compose provider"
-  echo "  auto-detected by podman compose"
-  podman compose version
+# The same default as scripts/compose.sh.
+: "${PODMAN_COMPOSE_PROVIDER:=docker-compose}"
+export PODMAN_COMPOSE_PROVIDER
+if ! command -v "$PODMAN_COMPOSE_PROVIDER" >/dev/null 2>&1; then
+  echo "ERROR: $PODMAN_COMPOSE_PROVIDER is not installed (brew install docker-compose)." >&2
+  exit 1
 fi
+echo "Compose provider"
+echo "  $PODMAN_COMPOSE_PROVIDER"
+podman compose version
 
 echo "OK: Factory can use Podman."

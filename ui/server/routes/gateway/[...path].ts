@@ -1,17 +1,22 @@
 export default defineEventHandler(async (event) => {
   const path = getRouterParam(event, 'path') || ''
+  // Only this API: "http://host/…" or "//host/…" would send the session
+  // cookie wherever a link says.
+  if (!path.startsWith('api/')) throw createError({ statusCode: 404 })
   const config = useRuntimeConfig(event)
   const apiInternal = config.factoryApiInternal || config.public.apiBase || 'http://localhost:3001'
   const target = new URL(path, `${apiInternal.replace(/\/$/, '')}/`)
   target.search = getRequestURL(event).search
   setHeader(event, 'cache-control', 'no-store')
   const cookie = getHeader(event, 'cookie')
+  // The API refuses commands from other origins; it has to see the origin.
+  const origin = getHeader(event, 'origin')
 
   try {
     const r = await $fetch.raw(target.toString(), {
       method: event.method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       body: ['POST', 'PUT', 'PATCH'].includes(event.method) ? await readBody(event) : undefined,
-      headers: cookie ? { cookie } : undefined,
+      headers: { ...(cookie && { cookie }), ...(origin && { origin }) },
       timeout: 8000,
     })
     const setCookie = r.headers.get('set-cookie')

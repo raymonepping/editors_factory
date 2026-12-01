@@ -9,17 +9,14 @@ const props = defineProps<{ ledger: CredentialEvent[] }>()
 // (prompts/frontend/01_00's own "do not use timers to fake backend
 // progress" is about faking STATE, not about a live countdown of a real
 // expiry that's already known).
-const now = ref(Date.now())
-let timer: ReturnType<typeof setInterval> | null = null
-onMounted(() => { timer = setInterval(() => { now.value = Date.now() }, 1000) })
-onUnmounted(() => { if (timer) clearInterval(timer) })
+const now = useNow()
 
-const active = computed(() => props.ledger.filter((c) => !c.revoked_at).at(-1) ?? null)
+const active = computed(() => props.ledger.filter((c) => !c.revoked_at && secondsLeft(c) !== 0).at(-1) ?? null)
 const history = computed(() => [...props.ledger].reverse())
 
 function secondsLeft(c: CredentialEvent): number | null {
   if (!c.ttl_seconds) return null
-  const expiresAt = new Date(c.issued_at).getTime() + c.ttl_seconds * 1000
+  const expiresAt = new Date(c.last_renewed_at ?? c.issued_at).getTime() + c.ttl_seconds * 1000
   return Math.max(0, Math.round((expiresAt - now.value) / 1000))
 }
 
@@ -42,14 +39,14 @@ function roleTone(role: string): 'critical' | 'ok' {
 // sync with those, not guessed.
 const REVOKED_LABEL: Record<string, string> = {
   task_completed: 'Revoked — task complete',
-  policy_denial_containment: 'Revoked — denied',
+  superseded: 'Revoked — replaced',
   profile_switch: 'Revoked — profile switch',
   reset: 'Revoked — reset',
   startup_recovery: 'Revoked — startup recovery',
 }
 
 function revokedLabel(c: CredentialEvent): string {
-  if (!c.revoked_at) return 'Active'
+  if (!c.revoked_at) return secondsLeft(c) === 0 ? 'Expired' : 'Active'
   return (c.revoked_reason && REVOKED_LABEL[c.revoked_reason]) || 'Revoked'
 }
 </script>

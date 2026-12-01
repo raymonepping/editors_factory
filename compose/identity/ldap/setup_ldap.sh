@@ -64,7 +64,4 @@ echo "LDAP fixture: ${added} added, ${skipped} already present, ${failed} failed
 [ "$failed" -eq 0 ] || exit 1
 
 echo
-echo "Demo accounts (local demo only):"
-echo "  raymon / Factory-raymon-2026  (factory-operator)"
-echo "  barend / Factory-barend-2026  (factory-operator)"
-echo "  claire / Factory-claire-2026  (factory-viewer)"
+echo "Demo accounts and their passwords: compose/identity/ldap/bootstrap.ldif"

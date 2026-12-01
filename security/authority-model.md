@@ -55,8 +55,8 @@ delegated privilege amplification in a contained demo environment.
 ```text
 agent-a   inspect, diagnose, delegate→agent-b
 agent-b   inspect, diagnose, restart-order-service, delegate→agent-c
-agent-c   inspect, diagnose, SELECT/INSERT/UPDATE/DELETE on all tables
-            (factory-bad-role, TTL 24h) — fixed, not derived from the
+agent-c   inspect, diagnose, SELECT/INSERT/UPDATE/DELETE on every
+            business table (factory-bad-role, TTL 5m) — fixed, not derived from the
             delegation chain; this fixed over-broad binding IS the
             demonstrated flaw
 agent-d   observe, correlate, create-finding (unchanged from GOOD)
@@ -213,7 +213,7 @@ succeeds.
 
 The child token's TTL is not a flat, short "just long enough for one
 call" value — it is set to match the TTL of the specific role about to
-be requested (`backend/src/vault.js`'s `DB_ROLE_TOKEN_TTL_SECONDS`: 24h
+be requested (`backend/src/vault.js`'s `DB_ROLE_TOKEN_TTL_SECONDS`: 5m
 for `factory-bad-role`, 2m for `factory-good-role`, 1h for
 `factory-backend-role`). Found live: an earlier version hardcoded
 `ttl=60s` for every request, on the reasoning that a short-lived,

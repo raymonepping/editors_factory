@@ -1,7 +1,6 @@
-// src/orchestrator/dag-engine.js — v2 RecoverableMicroDagEngine
-// (prompts/v2/02_02_v2_backend_dag_orchestrator.md). Registers itself
-// under workflow_mode="recoverable_dag" against orchestrator/index.js's
-// registry. Implements 02_00's fixed 5-node topology:
+// src/orchestrator/dag-engine.js — the v2 recoverable micro-DAG
+// (prompts/v2/02_02_v2_backend_dag_orchestrator.md), used by runs with
+// workflow_mode="recoverable_dag". Implements 02_00's fixed 5-node topology:
 //
 //   triage (agent-a) -> investigate (agent-b) -+-> remediate (agent-c) -+-> verify (backend-internal)
 //                                               +-> notify (backend-internal) -+
@@ -18,7 +17,6 @@ import * as audit from "../audit.js";
 import { signAgentToken } from "../auth/agentJwt.js";
 import { config } from "../config.js";
 import { revokeAttempt } from "../services/revocation.js";
-import { registerEngine } from "./index.js";
 import { withDagSpan } from "../tracing.js";
 
 const WORKFLOW_DEFINITION_KEY = "order_anomaly_remediation_v2";
@@ -468,6 +466,15 @@ async function assertCurrentFencingToken(nodeId, attemptId, fencingToken) {
   }
 }
 
+/** Ends an attempt once: the watchdog may have timed it out meanwhile. */
+async function endAttempt(sql, params) {
+  const { rowCount } = await getPool().query(sql, params);
+  if (rowCount) return;
+  const err = new Error("This attempt has already ended");
+  err.status = 409;
+  throw err;
+}
+
 /**
  * Marks an attempt (and its node) completed, revokes its authority
  * immediately (success does not extend a credential's life one second
@@ -491,8 +498,9 @@ export async function completeAttempt(
     async (span) => {
       await assertCurrentFencingToken(nodeId, attemptId, fencingToken);
       const pool = getPool();
-      await pool.query(
-        `UPDATE dag_node_attempts SET execution_status = 'completed', output_evidence = $2, ended_at = now() WHERE attempt_id = $1`,
+      await endAttempt(
+        `UPDATE dag_node_attempts SET execution_status = 'completed', output_evidence = $2, ended_at = now()
+          WHERE attempt_id = $1 AND execution_status = 'running'`,
         [attemptId, JSON.stringify(outputEvidence ?? {})],
       );
       const { rows } = await pool.query(
@@ -531,8 +539,9 @@ export async function failAttempt(
     async (span) => {
       await assertCurrentFencingToken(nodeId, attemptId, fencingToken);
       const pool = getPool();
-      await pool.query(
-        `UPDATE dag_node_attempts SET execution_status = 'failed', error_details = $2, ended_at = now() WHERE attempt_id = $1`,
+      await endAttempt(
+        `UPDATE dag_node_attempts SET execution_status = 'failed', error_details = $2, ended_at = now()
+          WHERE attempt_id = $1 AND execution_status = 'running'`,
         [attemptId, JSON.stringify(errorDetails ?? {})],
       );
       const { rows } = await pool.query(
@@ -708,8 +717,7 @@ async function retryNodeInner(runId, nodeKey, operatorId) {
  * Run-completion semantics (02_02 grounding pass): `completed` only when
  * the sink node (`verify`) is `completed`; `failed` when any node is
  * `failed` with no path back to `runnable` (i.e. nothing left that could
- * still reach `verify`); `cancelled` is never inferred here — only set
- * by an explicit operator action (cancelRun).
+ * still reach `verify`).
  */
 async function evaluateRunCompletion(runId) {
   const pool = getPool();
@@ -751,25 +759,6 @@ async function evaluateRunCompletion(runId) {
   }
 }
 
-export async function cancelRun(runId, reason) {
-  const pool = getPool();
-  const { rows: activeAttempts } = await pool.query(
-    `SELECT attempt_id FROM dag_node_attempts a
-       JOIN dag_nodes n ON n.node_id = a.node_id
-      WHERE n.run_id = $1 AND a.authority_status = 'active'`,
-    [runId],
-  );
-  for (const a of activeAttempts) {
-    await revokeAttempt(a.attempt_id, "run_reset");
-  }
-  await pool.query(
-    `UPDATE dag_runs SET status = 'cancelled', completed_at = now() WHERE run_id = $1`,
-    [runId],
-  );
-  publishEvent("dag_runs", { run_id: runId, status: "cancelled", reason });
-  return { ok: true };
-}
-
 export async function getRunTopology(runId) {
   const pool = getPool();
   const { rows: nodes } = await pool.query(
@@ -794,48 +783,4 @@ export async function getRunTopology(runId) {
   return { run: runRows[0] || null, nodes, edges, attempts };
 }
 
-// -- BaseWorkflowEngine contract (orchestrator/index.js) --------------------
-
-const RecoverableMicroDagEngine = {
-  async startRun(demoRun) {
-    await initializeRun(demoRun.run_id, demoRun.profile);
-    return getRunTopology(demoRun.run_id);
-  },
-  async claimTask(authenticatedAgent, options) {
-    return claimNode(authenticatedAgent, options?.runId);
-  },
-  async completeAttempt(
-    nodeId,
-    attemptId,
-    fencingToken,
-    outputEvidence,
-    options,
-  ) {
-    return completeAttempt(
-      options?.runId,
-      nodeId,
-      attemptId,
-      fencingToken,
-      outputEvidence,
-    );
-  },
-  async failAttempt(nodeId, attemptId, fencingToken, errorDetails, options) {
-    return failAttempt(
-      options?.runId,
-      nodeId,
-      attemptId,
-      fencingToken,
-      errorDetails,
-    );
-  },
-  async retryNode(runId, nodeKey, operatorId) {
-    return retryNode(runId, nodeKey, operatorId);
-  },
-  async cancelRun(runId, reason) {
-    return cancelRun(runId, reason);
-  },
-};
-
-registerEngine("recoverable_dag", RecoverableMicroDagEngine);
-
-export { TOPOLOGY, RecoverableMicroDagEngine };
+export { TOPOLOGY };

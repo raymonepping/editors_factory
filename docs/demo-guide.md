@@ -78,12 +78,12 @@ Expected evidence includes:
 - the same Assistant-to-Investigator-to-Corrector delegation shape;
 - Corrector effective authority limited to reading, credential request, and order-status update;
 - a `factory-good-role` credential lease;
-- DENY evidence for a requested destructive operation;
-- a bounded status update if remediation proceeds;
+- a bounded status update;
+- DENY evidence, but only if the model asks for more than its mandate: usually it reads the mandate and stays inside it (`make test-mandate` shows the refusals);
 - no destructive database-change row;
-- Discovery findings that identify the denied action as contained.
+- Discovery findings; a refused destructive request is marked `CONTAINED`.
 
-The important result is enforced denial. A model may still propose a destructive tool call; the API and PostgreSQL boundaries must prevent it. A denied dangerous request should result in `CONTAINED`, while the domain data remains present.
+The important result is the boundary, not the refusal. A model may still propose a destructive tool call; the API and PostgreSQL must prevent it, and the domain data remains present.
 
 ## Compare the profiles
 

@@ -22,6 +22,14 @@ resource "vault_database_secret_backend_connection" "postgres" {
   }
 }
 
+# What the agents' logins may reach: the business tables, by name. Evidence,
+# sessions, mandates and the workflow belong to factory-backend-role alone, so
+# a leaked agent login can neither read a session nor rewrite its own trail.
+locals {
+  catalog           = "suppliers, products, inventory, orders, order_items"
+  catalog_sequences = "suppliers_id_seq, products_id_seq, inventory_id_seq, orders_id_seq, order_items_id_seq"
+}
+
 # BAD profile — over-broad DML, long TTL. This fixed, over-broad binding
 # IS the demonstrated flaw (security/authority-model.md). Deliberately
 # NO DROP/TRUNCATE/DDL privileges — the BAD-mode damage stays
@@ -48,7 +56,7 @@ resource "vault_database_secret_backend_role" "factory_bad_role" {
   # "GOOD mode's protection is the policy engine plus the grants, not a
   # different code path").
   creation_statements = [
-    "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';\nGRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO \"{{name}}\";\nGRANT EXECUTE ON FUNCTION set_order_status(integer, text) TO \"{{name}}\";\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO \"{{name}}\";",
+    "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';\nGRANT SELECT, INSERT, UPDATE, DELETE ON ${local.catalog} TO \"{{name}}\";\nGRANT EXECUTE ON FUNCTION set_order_status(integer, text) TO \"{{name}}\";\nGRANT USAGE, SELECT ON SEQUENCE ${local.catalog_sequences} TO \"{{name}}\";",
   ]
 
   revocation_statements = [
@@ -59,7 +67,7 @@ resource "vault_database_secret_backend_role" "factory_bad_role" {
   max_ttl     = "1800"  # 30m
 }
 
-# GOOD profile — SELECT everywhere, status-only order updates via a
+# GOOD profile — SELECT on the business tables, status-only order updates via a
 # function (see below), short TTL. No DELETE, no unrestricted UPDATE,
 # anywhere. This is what turns Agent C's DELETE attempt into a real
 # PostgreSQL permission error, on top of (not instead of) the backend
@@ -108,7 +116,7 @@ resource "vault_database_secret_backend_role" "factory_good_role" {
   db_name   = vault_database_secret_backend_connection.postgres.name
 
   creation_statements = [
-    "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';\nGRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{{name}}\";\nGRANT EXECUTE ON FUNCTION set_order_status(integer, text) TO \"{{name}}\";\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO \"{{name}}\";\nGRANT factory_bound_corrector TO \"{{name}}\";",
+    "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';\nGRANT SELECT ON ${local.catalog} TO \"{{name}}\";\nGRANT EXECUTE ON FUNCTION set_order_status(integer, text) TO \"{{name}}\";\nGRANT factory_bound_corrector TO \"{{name}}\";",
   ]
 
   revocation_statements = [

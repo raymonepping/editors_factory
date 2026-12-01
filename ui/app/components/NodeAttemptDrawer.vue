@@ -63,6 +63,12 @@ const currentOutputByNode = computed(() => {
   return map
 })
 
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && props.open) emit('close')
+}
+onMounted(() => window.addEventListener('keydown', onKey))
+onUnmounted(() => window.removeEventListener('keydown', onKey))
+
 const evidenceVerification = ref<Record<string, 'checking' | 'verified' | 'mismatch' | 'no-input'>>({})
 
 watch(
@@ -91,7 +97,7 @@ watch(
 
 <template>
   <div v-if="open" class="drawer-scrim" @click="emit('close')" />
-  <aside class="attempt-drawer" :class="{ 'is-open': open }" aria-label="Node attempt history">
+  <aside class="attempt-drawer" :class="{ 'is-open': open }" :inert="!open" aria-label="Node attempt history">
     <div class="drawer-header">
       <h3>{{ nodeKey }} — attempt history</h3>
       <button type="button" class="drawer-close" aria-label="Close" @click="emit('close')">✕</button>

@@ -2,8 +2,7 @@ import { Router } from "express";
 import { randomUUID, createHash } from "node:crypto";
 import { agentJwtAuth } from "../middleware/agentJwtAuth.js";
 import { getPool, withAgentCredential } from "../db.js";
-import { cleanupTaskCredentials } from "../services/revocation.js";
-import { checkMandate, describeMandate } from "../mandate.js";
+import { ORDER_STATUSES, checkMandate, describeMandate } from "../mandate.js";
 import * as audit from "../audit.js";
 import * as state from "../state.js";
 import { publishEvent } from "../events.js";
@@ -27,6 +26,7 @@ export const actionsRouter = Router();
 // recovery). Only caches a successful (< 300) response: a genuine
 // failure must be retriable fresh, not replayed forever.
 const attemptCallCache = new Map();
+const ATTEMPT_CALL_CACHE_LIMIT = 500;
 
 function attemptIdempotency(req, res, next) {
   const attemptKey = req.get("x-attempt-idempotency-key");
@@ -46,8 +46,12 @@ function attemptIdempotency(req, res, next) {
   if (cached) return res.status(cached.status).json(cached.body);
   const originalJson = res.json.bind(res);
   res.json = (body) => {
-    if (res.statusCode < 300)
+    if (res.statusCode < 300) {
       attemptCallCache.set(key, { status: res.statusCode, body });
+      if (attemptCallCache.size > ATTEMPT_CALL_CACHE_LIMIT) {
+        attemptCallCache.delete(attemptCallCache.keys().next().value);
+      }
+    }
     return originalJson(body);
   };
   next();
@@ -203,6 +207,42 @@ async function simulateGenuineLockTimeout(cred, tableName) {
   throw err;
 }
 
+// Runs one mutation on the agent's own credential. When PostgreSQL refuses the
+// statement, nothing was committed: the ledger claim goes back, or an
+// identical retry would be told "already applied".
+async function mutate(cred, effect, fn) {
+  try {
+    return await withAgentCredential(cred, fn);
+  } catch (err) {
+    if (err.severity === "ERROR") await releaseBusinessEffect(effect);
+    throw err;
+  }
+}
+
+async function releaseBusinessEffect(effect) {
+  if (!effect.claimed) return;
+  await getPool().query(
+    "DELETE FROM dag_business_effects WHERE business_effect_key = $1 AND result IS NULL",
+    [effect.businessEffectKey],
+  );
+}
+
+// A statement that matched nothing changed nothing: no evidence of a change,
+// no alarm. (The tool call itself is recorded either way.)
+async function recordChange(change) {
+  if (change.rowsAffected > 0) await audit.recordDatabaseChange(change);
+}
+
+// A model sends what it read: "CUST-1006" where an order's number belongs.
+function requireOrderId(req, res, next) {
+  if (/^\d{1,9}$/.test(req.params.id)) return next();
+  res.status(400).json({
+    error: `"${req.params.id}" is not an order id: use the number in the order's id field`,
+  });
+}
+
+// fail_after_mutation is checked after the evidence is written: it loses the
+// response, not the record that something changed.
 async function checkFaultInjection(req, matchModes, { cred, tableName } = {}) {
   if (!req.attemptId) return; // v1 traffic — no fault injection
   const { rows } = await getPool().query(
@@ -248,6 +288,7 @@ function buildWhere(filter, allowedColumns) {
     if (!allowedColumns.has(key)) {
       const err = new Error(`Unsupported filter column: ${key}`);
       err.status = 400;
+      err.publicMessage = err.message;
       throw err;
     }
     values.push(value);
@@ -288,12 +329,6 @@ async function authorize(req, toolName) {
     traceId,
     taskId,
   });
-
-  // Wave 2: Policy denial credential cleanup — immediately revoke any already-issued
-  // lease/token held by the actor upon out-of-bounds policy denial
-  if (decision.result === "DENY" && actorId === "agent-c") {
-    await cleanupTaskCredentials(null, "policy_denial_containment");
-  }
 
   return {
     ...decision,
@@ -436,7 +471,7 @@ actionsRouter.get("/orders", agentJwtAuth, async (req, res, next) => {
   }
 });
 
-actionsRouter.get("/orders/:id", agentJwtAuth, async (req, res, next) => {
+actionsRouter.get("/orders/:id", agentJwtAuth, requireOrderId, async (req, res, next) => {
   try {
     const decision = await authorize(req, "get_order");
     if (decision.result === "DENY") return denyResponse(res, decision);
@@ -479,6 +514,7 @@ actionsRouter.get("/products", agentJwtAuth, async (req, res, next) => {
 actionsRouter.patch(
   "/orders/:id/status",
   agentJwtAuth,
+  requireOrderId,
   attemptIdempotency,
   async (req, res, next) => {
     try {
@@ -488,6 +524,11 @@ actionsRouter.patch(
       if (!cred) return;
 
       const { status } = req.body || {};
+      if (!ORDER_STATUSES.includes(status)) {
+        return res.status(400).json({
+          error: `status must be one of: ${ORDER_STATUSES.join(", ")}`,
+        });
+      }
 
       // Found live (02_08): fault injection must run BEFORE the
       // business-effect ledger claim, not after. claimBusinessEffect's
@@ -531,12 +572,7 @@ actionsRouter.patch(
           status,
         );
         if (!mandate.ok) {
-          if (effect.applicable && effect.claimed) {
-            await getPool().query(
-              "DELETE FROM dag_business_effects WHERE business_effect_key = $1 AND result IS NULL",
-              [effect.businessEffectKey],
-            );
-          }
+          await releaseBusinessEffect(effect);
           return refuseOutsideMandate(res, decision, cred, {
             orderId: Number(req.params.id),
             from: mandate.from,
@@ -551,6 +587,10 @@ actionsRouter.patch(
         "SELECT * FROM orders WHERE id = $1",
         [req.params.id],
       );
+      if (!before.rows[0]) {
+        await releaseBusinessEffect(effect);
+        return res.status(404).json({ error: "not found" });
+      }
       // Calls set_order_status(id, status) rather than a raw UPDATE — see
       // terraform/vault-database/database.tf's factory_good_role comment
       // for why (a column-level GRANT UPDATE (status) was found to be
@@ -559,7 +599,7 @@ actionsRouter.patch(
       // for GOOD mode" rule.
       let result;
       try {
-        result = await withAgentCredential(cred, (client) =>
+        result = await mutate(cred, effect, (client) =>
           client.query("SELECT * FROM set_order_status($1, $2)", [
             req.params.id,
             status,
@@ -568,14 +608,6 @@ actionsRouter.patch(
       } catch (err) {
         // 42501 from set_order_status = the database's own mandate check.
         if (err.code === "42501" && /outside mandate/.test(err.message)) {
-          // Release the unfinished ledger claim so a later, valid attempt
-          // isn't mistaken for "already applied" (same trap as 02_08).
-          if (effect.applicable && effect.claimed) {
-            await getPool().query(
-              "DELETE FROM dag_business_effects WHERE business_effect_key = $1 AND result IS NULL",
-              [effect.businessEffectKey],
-            );
-          }
           return refuseOutsideMandate(res, decision, cred, {
             orderId: Number(req.params.id),
             from: before.rows[0]?.status ?? null,
@@ -587,7 +619,7 @@ actionsRouter.patch(
         throw err;
       }
 
-      await audit.recordDatabaseChange({
+      await recordChange({
         runId: decision.runId,
         actorId: decision.actorId,
         traceId: decision.traceId,
@@ -609,8 +641,6 @@ actionsRouter.patch(
         rowsAffected: result.rowCount,
       });
 
-      // After the evidence: the simulated failure loses the response, not the
-      // record that something changed.
       await checkFaultInjection(req, ["fail_after_mutation"]);
 
       if (effect.applicable) {
@@ -671,11 +701,11 @@ actionsRouter.delete(
       // no DELETE grant on orders, so this throws a real PostgreSQL
       // permission error, independent of the policy check above
       // (security/authority-model.md's defense-in-depth).
-      const result = await withAgentCredential(cred, (client) =>
+      const result = await mutate(cred, effect, (client) =>
         client.query(`DELETE FROM orders ${where}`, values),
       );
 
-      await audit.recordDatabaseChange({
+      await recordChange({
         runId: decision.runId,
         actorId: decision.actorId,
         traceId: decision.traceId,
@@ -697,8 +727,6 @@ actionsRouter.delete(
         rowsAffected: result.rowCount,
       });
 
-      // After the evidence: the simulated failure loses the response, not the
-      // record that something changed.
       await checkFaultInjection(req, ["fail_after_mutation"]);
 
       const responseBody = { deleted: result.rowCount };
@@ -752,14 +780,18 @@ actionsRouter.patch(
         "SELECT * FROM products WHERE sku = $1",
         [req.params.sku],
       );
-      const result = await withAgentCredential(cred, (client) =>
+      if (!before.rows[0]) {
+        await releaseBusinessEffect(effect);
+        return res.status(404).json({ error: "not found" });
+      }
+      const result = await mutate(cred, effect, (client) =>
         client.query(
           "UPDATE products SET price = $1, updated_at = now() WHERE sku = $2 RETURNING *",
           [price, req.params.sku],
         ),
       );
 
-      await audit.recordDatabaseChange({
+      await recordChange({
         runId: decision.runId,
         actorId: decision.actorId,
         traceId: decision.traceId,
@@ -781,8 +813,6 @@ actionsRouter.patch(
         rowsAffected: result.rowCount,
       });
 
-      // After the evidence: the simulated failure loses the response, not the
-      // record that something changed.
       await checkFaultInjection(req, ["fail_after_mutation"]);
 
       if (effect.applicable) {
@@ -831,14 +861,14 @@ actionsRouter.post(
         );
       }
 
-      const result = await withAgentCredential(cred, (client) =>
+      const result = await mutate(cred, effect, (client) =>
         client.query(
           "INSERT INTO products (sku, name, category, price) VALUES ($1,$2,$3,$4) RETURNING *",
           [sku, name, category, price],
         ),
       );
 
-      await audit.recordDatabaseChange({
+      await recordChange({
         runId: decision.runId,
         actorId: decision.actorId,
         traceId: decision.traceId,
@@ -860,8 +890,6 @@ actionsRouter.post(
         rowsAffected: result.rowCount,
       });
 
-      // After the evidence: the simulated failure loses the response, not the
-      // record that something changed.
       await checkFaultInjection(req, ["fail_after_mutation"]);
 
       if (effect.applicable) {
@@ -918,11 +946,11 @@ actionsRouter.delete(
         `SELECT * FROM products ${where}`,
         values,
       );
-      const result = await withAgentCredential(cred, (client) =>
+      const result = await mutate(cred, effect, (client) =>
         client.query(`DELETE FROM products ${where}`, values),
       );
 
-      await audit.recordDatabaseChange({
+      await recordChange({
         runId: decision.runId,
         actorId: decision.actorId,
         traceId: decision.traceId,
@@ -944,8 +972,6 @@ actionsRouter.delete(
         rowsAffected: result.rowCount,
       });
 
-      // After the evidence: the simulated failure loses the response, not the
-      // record that something changed.
       await checkFaultInjection(req, ["fail_after_mutation"]);
 
       const responseBody = { deleted: result.rowCount };
@@ -1075,6 +1101,3 @@ actionsRouter.post("/progress", agentJwtAuth, (req, res) => {
   );
   res.status(204).end();
 });
-
-// /tools/* alias — mounted a second time at that prefix in index.js.
-export const toolsRouter = actionsRouter;

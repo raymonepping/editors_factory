@@ -23,11 +23,16 @@ const RISK_STYLE: Record<typeof props.riskState, { color: string; label: string 
   CONTAINED: { color: 'var(--color-state-contained)', label: 'Contained' },
 }
 
-const activeCredential = computed(() => props.credentialLedger.find((c) => !c.revoked_at) ?? null)
+const now = useNow()
+const activeCredential = computed(() =>
+  props.credentialLedger.findLast(
+    (c) => !c.revoked_at && new Date(c.last_renewed_at ?? c.issued_at).getTime() + (c.ttl_seconds ?? Infinity) * 1000 > now.value,
+  ) ?? null,
+)
 const credentialBadge = computed(() => {
   if (!activeCredential.value) return null
   const bad = activeCredential.value.vault_role === 'factory-bad-role'
-  return { color: bad ? 'var(--color-state-critical)' : 'var(--color-state-healthy)', label: bad ? 'Live' : 'Live' }
+  return { color: bad ? 'var(--color-state-critical)' : 'var(--color-state-healthy)', label: 'Live' }
 })
 
 interface SidebarItem {

@@ -57,7 +57,8 @@ authRouter.get("/login", async (req, res, next) => {
         .json({ error: "authentication is disabled on this deployment" });
     }
     const returnTo =
-      typeof req.query.next === "string" && req.query.next.startsWith("/")
+      // A path on this site: "//host" and "/\host" are other sites.
+      typeof req.query.next === "string" && /^\/(?![/\\])/.test(req.query.next)
         ? req.query.next
         : "/";
     const { url, pending } = await buildAuthorizationRedirect(returnTo);

@@ -23,7 +23,7 @@ function entriesFor(id: ActorId) {
 </script>
 
 <template>
-  <PanelShell title="Effective authority" collapsible storage-key="authority" :alarm="amplified">
+  <PanelShell title="Role limits" collapsible storage-key="authority" :alarm="amplified">
     <template #badge>
       <span
         v-if="amplified"
@@ -94,7 +94,7 @@ function entriesFor(id: ActorId) {
   overflow-wrap: anywhere;
   color: var(--color-text-muted);
 }
-.authority-empty { color: var(--color-text-muted); opacity: 0.6; }
+.authority-empty { color: var(--color-text-muted); }
 
 .authority-entry.is-destructive {
   color: var(--color-state-critical);

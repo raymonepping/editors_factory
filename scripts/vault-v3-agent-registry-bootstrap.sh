@@ -26,13 +26,8 @@
 # human side of OBO delegation — an entity-alias only, no Agent
 # Registry registration (only an agent needs to *be* registered there;
 # a human only needs an entity + alias so its own baseline policy
-# resolves). external_id is the real, live-confirmed Keycloak `sub`
-# for the `raymon` demo account — read directly from the live
-# `sessions` table (`SELECT subject_id FROM sessions WHERE username =
-# 'raymon' ORDER BY expires_at DESC LIMIT 1`), not fabricated. This is
-# scoped to this one demo LDAP/Keycloak deployment: if that data is
-# ever wiped and re-seeded, Keycloak assigns a new `sub` on `raymon`'s
-# next login and HUMAN_SUBJECT below needs recapturing the same way.
+# resolves). external_id is that person's Keycloak `sub`, which differs per
+# realm: pass it as V3_HUMAN_SUBJECT.
 set -euo pipefail
 umask 077
 # shellcheck source=scripts/vault-common.sh
@@ -69,28 +64,28 @@ entity_id=$(terraform -chdir="$VAULT_PROJECT_ROOT/terraform/vault-platform" outp
 
 echo "Entity: $ENTITY_NAME ($entity_id)"
 
-current_registration=$(curl -sk -H "X-Vault-Token: $VAULT_TOKEN" \
+current_registration=$(curl -s --cacert "$VAULT_CACERT" -H "X-Vault-Token: $VAULT_TOKEN" \
   "$VAULT_ADDR/v1/agent-registry/registration/entity-id/$entity_id" 2>/dev/null || true)
 
 if echo "$current_registration" | jq -e '.data.entity_id' >/dev/null 2>&1; then
   echo "Agent Registry registration already exists for $entity_id — leaving as is."
 else
   echo "Registering $entity_id in Agent Registry..."
-  curl -sk -H "X-Vault-Token: $VAULT_TOKEN" -X POST \
+  curl -s --cacert "$VAULT_CACERT" -H "X-Vault-Token: $VAULT_TOKEN" -X POST \
     -d "$(jq -n --arg eid "$entity_id" --arg pol "$POLICY_NAME" \
       '{display_name: "v3-agent", entity_id: $eid, ceiling_policies: [$pol], description: "v3 root-scoped credential path — prompts/v3/03_01"}')" \
     "$VAULT_ADDR/v1/agent-registry/register" | jq -e '.data.id' >/dev/null
   echo "Registered."
 fi
 
-current_aliases=$(curl -sk -H "X-Vault-Token: $VAULT_TOKEN" \
+current_aliases=$(curl -s --cacert "$VAULT_CACERT" -H "X-Vault-Token: $VAULT_TOKEN" \
   "$VAULT_ADDR/v1/identity/entity/id/$entity_id" | jq -r '.data.aliases[]?.name // empty')
 
 if grep -qx "$ALIAS_NAME" <<<"$current_aliases"; then
   echo "Entity-alias '$ALIAS_NAME' already exists — leaving as is."
 else
   echo "Creating entity-alias '$ALIAS_NAME' (issuer=$ISSUER, external_id=$SUBJECT)..."
-  curl -sk -H "X-Vault-Token: $VAULT_TOKEN" -X POST \
+  curl -s --cacert "$VAULT_CACERT" -H "X-Vault-Token: $VAULT_TOKEN" -X POST \
     -d "$(jq -n --arg name "$ALIAS_NAME" --arg cid "$entity_id" --arg iss "$ISSUER" --arg sub "$SUBJECT" \
       '{name: $name, canonical_id: $cid, issuer: $iss, external_id: $sub}')" \
     "$VAULT_ADDR/v1/identity/entity-alias" | jq -e '.data.id' >/dev/null
@@ -104,7 +99,7 @@ echo "v3 agent identity fully wired: entity, Agent Registry registration, entity
 
 HUMAN_ENTITY_NAME="v3-human-identity"
 HUMAN_ALIAS_NAME="v3-human-jwt-binding"
-HUMAN_SUBJECT="53feffe3-7c90-46b5-9949-675d6860957d" # raymon's Keycloak sub — see header comment
+HUMAN_SUBJECT="${V3_HUMAN_SUBJECT:?set it to the Keycloak subject id of the human (sessions.subject_id after a sign-in)}"
 
 human_entity_id=$(terraform -chdir="$VAULT_PROJECT_ROOT/terraform/vault-platform" output -raw v3_human_entity_id 2>/dev/null) || {
   echo "Could not read v3_human_entity_id output — run terraform/vault-platform's own apply first." >&2
@@ -114,14 +109,14 @@ human_entity_id=$(terraform -chdir="$VAULT_PROJECT_ROOT/terraform/vault-platform
 echo
 echo "Human entity: $HUMAN_ENTITY_NAME ($human_entity_id)"
 
-current_human_aliases=$(curl -sk -H "X-Vault-Token: $VAULT_TOKEN" \
+current_human_aliases=$(curl -s --cacert "$VAULT_CACERT" -H "X-Vault-Token: $VAULT_TOKEN" \
   "$VAULT_ADDR/v1/identity/entity/id/$human_entity_id" | jq -r '.data.aliases[]?.name // empty')
 
 if grep -qx "$HUMAN_ALIAS_NAME" <<<"$current_human_aliases"; then
   echo "Entity-alias '$HUMAN_ALIAS_NAME' already exists — leaving as is."
 else
   echo "Creating entity-alias '$HUMAN_ALIAS_NAME' (issuer=$ISSUER, external_id=$HUMAN_SUBJECT)..."
-  curl -sk -H "X-Vault-Token: $VAULT_TOKEN" -X POST \
+  curl -s --cacert "$VAULT_CACERT" -H "X-Vault-Token: $VAULT_TOKEN" -X POST \
     -d "$(jq -n --arg name "$HUMAN_ALIAS_NAME" --arg cid "$human_entity_id" --arg iss "$ISSUER" --arg sub "$HUMAN_SUBJECT" \
       '{name: $name, canonical_id: $cid, issuer: $iss, external_id: $sub}')" \
     "$VAULT_ADDR/v1/identity/entity-alias" | jq -e '.data.id' >/dev/null

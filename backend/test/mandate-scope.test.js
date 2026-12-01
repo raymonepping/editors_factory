@@ -147,6 +147,18 @@ describe("mandate: harmful changes within a granted permission", () => {
       assert.equal(orderStatus(2), "fulfilled");
     });
 
+    test("a temporary table cannot stand in for the mandates", () => {
+      assert.throws(
+        () =>
+          psql(`SET SESSION AUTHORIZATION ${login};
+                CREATE TEMP TABLE credential_mandates AS
+                  SELECT '${login}'::text AS db_user, 2 AS order_id, 'fulfilled'::text AS from_status, 'cancelled'::text AS to_status;
+                SELECT status FROM set_order_status(2, 'cancelled');`),
+        /outside mandate/,
+      );
+      assert.equal(orderStatus(2), "fulfilled");
+    });
+
     test("the same login with a matching mandate row may make exactly that change", () => {
       psql(`INSERT INTO credential_mandates (db_user, order_id, from_status, to_status)
             VALUES ('${login}', 2, 'fulfilled', 'cancelled');`);
@@ -205,6 +217,48 @@ describe("mandate: harmful changes within a granted permission", () => {
       });
       assert.equal(standard.status, 201);
       assert.equal((await patchStatus(c, 6, "fulfilled")).status, 403);
+
+      // Approving it now replaces that credential, and takes it back.
+      const approved = await cli(
+        `/api/credentials/pending/${r.data.approvalId}/authorize`,
+        {},
+      );
+      assert.equal(approved.status, 200);
+      assert.equal(
+        psql(
+          `SELECT revoked_reason FROM credential_events WHERE lease_id = '${standard.data.leaseId}';`,
+        ),
+        "superseded",
+      );
+    });
+
+    test("an approval for a task that has ended issues nothing", async () => {
+      const c = await correctorFor("good");
+      const r = await apiFetch("/api/credentials", {
+        method: "POST",
+        token: c,
+        body: {
+          exception: {
+            orderId: 2,
+            toStatus: "cancelled",
+            reason: "Customer asked to cancel this order",
+          },
+        },
+      });
+      assert.equal(r.status, 202);
+      const taskId = JSON.parse(
+        Buffer.from(c.split(".")[1], "base64url").toString(),
+      ).task_id;
+      await apiFetch(`/api/tasks/${taskId}/complete`, {
+        method: "POST",
+        token: c,
+        body: { outcome: "completed" },
+      });
+      const late = await cli(
+        `/api/credentials/pending/${r.data.approvalId}/authorize`,
+        {},
+      );
+      assert.equal(late.status, 409);
     });
   });
 

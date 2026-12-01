@@ -19,8 +19,6 @@ import { demoRouter } from "./routes/demo.js";
 import { factoryStateRouter } from "./routes/factoryState.js";
 import { factoryRecordsRouter } from "./routes/factoryRecords.js";
 import { dagRouter } from "./routes/dag.js";
-import "./orchestrator/fixed-chain-engine.js"; // side-effecting: registers itself with orchestrator/index.js
-import "./orchestrator/dag-engine.js"; // side-effecting: registers itself with orchestrator/index.js
 import { startWatchdog } from "./services/watchdog.js";
 import * as audit from "./audit.js";
 import * as state from "./state.js";
@@ -97,6 +95,7 @@ async function main() {
     state.setProfile(existingRun.profile);
     state.setWorkflowMode(existingRun.workflow_mode);
     state.setFaultInjectionMode(existingRun.fault_injection_mode);
+    state.setAuthorityMechanism(existingRun.authority_mechanism);
   } else {
     const runId = await audit.startRun(
       state.getProfile(),

@@ -259,7 +259,7 @@ The API and identity secret bootstrap job bridge the control and Vault networks 
 | Agent identity | `backend/src/auth/agentJwt.js`, `backend/src/middleware/agentJwtAuth.js`, `backend/src/routes/agentToken.js` |
 | Delegation and authority | `backend/src/routes/delegations.js`, `backend/src/policy.js` |
 | Vault brokerage | `compose/vault/`, `backend/src/vault.js`, `terraform/vault-platform/`, `terraform/vault-sentinel/` |
-| v2 dual-engine orchestration | `backend/src/orchestrator/index.js`, `backend/src/services/revocation.js`, `backend/src/routes/dag.js` |
+| v2 orchestration | `backend/src/orchestrator/dag-engine.js`, `backend/src/services/revocation.js`, `backend/src/routes/dag.js` |
 | Dynamic PostgreSQL roles | `terraform/vault-database/`, `backend/src/routes/credentials.js` |
 | Evidence and detection | `backend/src/audit.js`, `backend/src/routes/events.js`, `agents/identities/agent-d.js` |
 | Static secret delivery | `terraform/vault-secrets/`, `scripts/agents-secrets-sync.sh`, `compose/identity/identity-secrets/` |

@@ -50,7 +50,7 @@ A second follow-up pass, prompted by `input/Codex_Feedback.md`'s review of the d
 
 ### Phase 2: Credential & Token Lifecycle (Waves 2 & 3) — COMPLETED
 - **Revocation Service**: Implemented centralized, idempotent revocation service in `backend/src/services/revocation.js`.
-- **Automated Lifecycle Triggers**: Integrated lease/token cleanup across reset, profile switch, startup recovery, and policy denial containment.
+- **Automated Lifecycle Triggers**: Integrated lease/token cleanup across reset, profile switch, and startup recovery.
 - **Narrow Child Tokens**: Scoped child tokens strictly to `factory-agent-c-cred` policy via `no_default_policy: true`, preventing privilege leakage.
 - **Task-Bounded TTLs**: Replaced 24h BAD role lifetime with short-lived 5m TTL (max 30m) bound to single-task executions.
 

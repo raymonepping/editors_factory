@@ -52,8 +52,6 @@ curl -fsS http://localhost:11434/api/tags | jq
 
 The API health response checks its Vault connection and its Vault-issued backend database credential. A 503 response is actionable even if the API container itself is running.
 
-Do not use `scripts/verify-stack.sh` as a Factory health check. The repository retains it as arcanium reference code, and the script identifies itself as not adapted.
-
 ## Run the model on the Mac
 
 Containers on macOS cannot use the GPU. To use a native Ollama instead of the `factory-ollama` container, set in `.env`:
@@ -75,6 +73,8 @@ make ollama-up
 ./scripts/compose.sh agents up -d --force-recreate
 ```
 
+Change `AGENT_MAX_ITERATIONS` where `.env` already sets it: when a name appears twice, the last line wins.
+
 `make ollama-up` and `make up` leave the container down while `OLLAMA_ADDR` points elsewhere; they check that Ollama answers and pull the model when it is missing. The agents send their own context size and keep-alive, so Ollama needs no settings of its own. With 25 turns, prompts reached 8,910 tokens, hence `OLLAMA_NUM_CTX=16384`: llama.cpp refuses a prompt over the limit, MLX does not enforce it.
 
 To go back, restore the previous values, then run `brew services stop ollama`, `make ollama-up` and recreate the agents.
@@ -90,7 +90,7 @@ Measured on an M4 Pro with 48 GB on 2026-12-01 (v1 and v2, BAD and GOOD; "finish
 | `qwen3:30b-instruct` | Mac GPU | 15 | 33 s | 2 of 3 | 19 GB |
 | `qwen3:30b-instruct` | Mac GPU | 25 | 21-42 s | 6 of 7 | 19 GB |
 
-`qwen3.5:9b` runs on Ollama's MLX engine, whose memory grows over many runs: `ollama stop qwen3.5:9b` clears it. Its v2 runs took 83-259 s. The `q4_K_M` build stays small and is about 1.5 times slower. The 4B's unfinished runs ended without a handover, below its turn limit. These runs predate the enforced handover list. The 30B loops in the v2 investigation and pushed the Mac 10 GB further into swap next to the Podman VM.
+`qwen3.5:9b` runs on Ollama's MLX engine, whose memory grows over many runs: `ollama stop qwen3.5:9b` clears it. Its v2 runs took 83-259 s. The `q4_K_M` build stays small and is about 1.5 times slower. The 4B's unfinished runs ended without a handover, below its turn limit. These runs predate the enforced handover list and the fix for cut-off replies; with both, `qwen3.5:9b` finished 23 of 23. The 30B loops in the v2 investigation and pushed the Mac 10 GB further into swap next to the Podman VM.
 
 ## Logs
 
@@ -220,14 +220,7 @@ A backup helper is available:
 ./scripts/vault-backup.sh
 ```
 
-Do not use `scripts/vault-restore-drill.sh`. It is inherited arcanium
-reference code, not adapted for Factory: it depends on
-`compose/vault/compose.restore-drill.yaml`, which does not exist in this
-repository, targets an arcanium-specific Transit key and namespace, and
-writes to a `restore_drill_results` table that is not in this project's
-schema.
-
-Read each script's usage before running it. A restore drill creates and manipulates Vault data and should not be run during a demonstration.
+There is no restore drill in this repository.
 
 ## Verifying the evidence trail against Vault's own audit log
 
@@ -401,6 +394,7 @@ npm --prefix backend test
 npm --prefix agents test
 npm --prefix ui run typecheck
 npm --prefix ui run build
+npm --prefix ui run test:ui
 ```
 
 Install each package's dependencies first if its `node_modules` directory is absent.

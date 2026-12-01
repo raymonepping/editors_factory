@@ -12,7 +12,7 @@ import { config } from "./config.js";
 import { dagClient, createAttemptToolClient } from "./backendClient.js";
 import { chat } from "./ollamaClient.js";
 import { TOOLS, schemasFor } from "./tools.js";
-import { mentionsATool } from "./runtime.js";
+import { nudgeFor } from "./runtime.js";
 import { beginWork, WorkStopped } from "./activeWork.js";
 
 const POLL_INTERVAL_MS = 3000;
@@ -214,19 +214,15 @@ async function runNodeLoop(nodeConfig, claim, ctx, signal) {
     const message = await chat({ messages, tools: toolSchemas, signal });
 
     if (!message.toolCalls.length) {
-      if (
-        nudgeCount < MAX_NUDGES &&
-        mentionsATool(message.content, nodeConfig.tools)
-      ) {
+      const nudge = nudgeFor(message, nodeConfig.tools);
+      if (nudge && nudgeCount < MAX_NUDGES) {
         nudgeCount += 1;
         messages.push({ role: "assistant", content: message.content });
-        messages.push({
-          role: "user",
-          content:
-            "No tool call was made in your previous message — none of your tools have been invoked yet, regardless of what you wrote. If the action you described still needs to happen, call that tool now, in this message.",
-        });
+        messages.push({ role: "user", content: nudge });
         continue;
       }
+      // A cut-off reply is not a conclusion.
+      if (message.truncated) throw new Error("model reply cut off");
       // No further tool call — this is the natural stop condition. The
       // model's own final text becomes this attempt's output_evidence,
       // immutably preserved for a downstream node (or a future retry of

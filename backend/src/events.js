@@ -71,7 +71,3 @@ export function eventsSince(lastEventId) {
   const last = Number(match[2]);
   return replayBuffer.filter((e) => e.sequence > last).map((e) => e.message);
 }
-
-export function clientCount() {
-  return clients.size;
-}

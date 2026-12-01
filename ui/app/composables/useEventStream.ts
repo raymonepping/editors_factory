@@ -32,7 +32,7 @@ import type {
 // destructive-mutation / contained-mutation steps actually happened,
 // not from a hardcoded profile branch.
 export interface RunState {
-  status: 'idle' | 'running' | 'completed' | 'failed' | 'stalled'
+  status: 'idle' | 'running' | 'completed' | 'ended' | 'failed' | 'stalled'
   elapsedSeconds: number
 }
 
@@ -254,11 +254,13 @@ const RISK_BY_CODE: Record<string, 'NORMAL' | 'ELEVATED' | 'CRITICAL' | 'CONTAIN
   'D-007': 'CONTAINED',
   'D-008': 'NORMAL',
 }
+// agent-d.js stores CONTAINED as "low" and CRITICAL as "critical".
+const RISK_BY_SEVERITY: Record<string, 'CRITICAL' | 'CONTAINED'> = { critical: 'CRITICAL', low: 'CONTAINED' }
 const RISK_RANK = { NORMAL: 0, ELEVATED: 1, CONTAINED: 1, CRITICAL: 2 }
 
 function riskFromFinding(f: Finding): 'NORMAL' | 'ELEVATED' | 'CRITICAL' | 'CONTAINED' {
   const code = f.title.match(/^(D-\d+b?)/)?.[1]
-  return (code && RISK_BY_CODE[code]) || 'ELEVATED'
+  return (code && RISK_BY_CODE[code]) || RISK_BY_SEVERITY[f.severity] || 'ELEVATED'
 }
 
 const connected = ref(false)
@@ -291,7 +293,7 @@ const progress = reactive<Partial<Record<ChainActor, AgentProgress>>>({})
 
 // The v1 chain's own run. `outcome` comes from the last agent's real
 // task.completed / task.failed event, never from a quiet period.
-const chainRun = ref<{ startedAt: number; endedAt: number; outcome: 'completed' | 'failed' | null } | null>(null)
+const chainRun = ref<{ startedAt: number; endedAt: number; outcome: 'completed' | 'ended' | 'failed' | null } | null>(null)
 const lastActivityAt = ref(0)
 // Longer than one agent's whole task timeout (300 s): past it, whatever was
 // running can no longer be running.
@@ -395,7 +397,12 @@ function applyEntry(entry: TimelineEntry, { fromHistory = false } = {}) {
       chainRun.value = { startedAt: entryTime(entry), endedAt: 0, outcome: null }
     } else if (entry.action === 'task.completed' || entry.action === 'task.failed') {
       const outcome = entry.action === 'task.completed' ? 'completed' : 'failed'
-      if (chainRun.value) Object.assign(chainRun.value, { outcome, endedAt: entryTime(entry) })
+      // Only the last agent finishes the run. Another one that stops without
+      // handing over ended it, and nothing was repaired.
+      if (chainRun.value) {
+        const runOutcome = outcome === 'completed' && entry.actor_id !== 'agent-c' ? 'ended' : outcome
+        Object.assign(chainRun.value, { outcome: runOutcome, endedAt: entryTime(entry) })
+      }
       if (CHAIN_ACTORS.includes(entry.actor_id as ChainActor)) {
         nodeStatus[entry.actor_id as ChainActor] = outcome === 'completed' ? 'done' : 'failed'
         delete progress[entry.actor_id as ChainActor]
@@ -645,7 +652,7 @@ export function useEventStream() {
     const endedAt = dag ? new Date(dag.completed_at ?? 0).getTime() : chainRun.value?.endedAt ?? 0
     const until = ended ? endedAt || lastActivityAt.value : now.value
     const elapsedSeconds = Math.max(0, Math.round((until - startedAt) / 1000))
-    if (ended) return { status: ended === 'completed' ? 'completed' : 'failed', elapsedSeconds }
+    if (ended) return { status: ended === 'cancelled' ? 'failed' : ended, elapsedSeconds }
     if (now.value - lastActivityAt.value > STALLED_AFTER_MS) return { status: 'stalled', elapsedSeconds }
     return { status: 'running', elapsedSeconds }
   })

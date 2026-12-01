@@ -20,6 +20,10 @@ export async function revokeCredentialLease(leaseId, reason = "task_cleanup") {
   if (!leaseId) return { ok: true, status: "skipped" };
   try {
     const res = await revokeLease(leaseId);
+    if (!res.ok) {
+      console.log(`[revocation] lease ${leaseId}: ${res.status}`);
+      return res;
+    }
     await audit.markCredentialRevoked(leaseId, reason);
     console.log(
       `[revocation] lease ${leaseId} revoked successfully (reason: ${reason})`,
@@ -103,7 +107,10 @@ export function startCredentialRenewal({ leaseId, ttlSeconds, tokenAccessor }) {
         `[renewal] failed to renew lease ${leaseId}, clearing active credential:`,
         err.message,
       );
-      state.clearActiveAgentCCredential();
+      // Unless another credential took its place while Vault was answering.
+      if (state.getActiveAgentCCredential()?.leaseId === leaseId) {
+        state.clearActiveAgentCCredential();
+      }
     }
   }, intervalMs);
   state.setRenewalTimer(timer);
@@ -142,12 +149,22 @@ async function revokeAttemptInner(attemptId, reason, span) {
   }
   span.setAttribute("factory.had_lease", Boolean(attempt.vault_lease_id));
 
-  if (attempt.vault_lease_id) {
-    await revokeCredentialLease(attempt.vault_lease_id, reason);
+  // The next attempt must ask for its own credential, not find this one.
+  if (
+    attempt.vault_lease_id &&
+    state.getActiveAgentCCredential()?.leaseId === attempt.vault_lease_id
+  ) {
+    state.clearActiveAgentCCredential();
   }
+  const lease = attempt.vault_lease_id
+    ? await revokeCredentialLease(attempt.vault_lease_id, reason)
+    : { ok: true };
   if (attempt.vault_token_accessor) {
     await revokeTokenAccessor(attempt.vault_token_accessor).catch(() => {});
   }
+  // Not confirmed by Vault: the record stays "active", so Discovery's
+  // lingering-lease check (D-104) raises it instead of reading "revoked".
+  if (!lease.ok) return { ok: false, error: lease.error ?? lease.status };
 
   const { rows: updated } = await getPool().query(
     `UPDATE dag_node_attempts

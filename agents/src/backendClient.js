@@ -11,6 +11,21 @@
 
 import { config } from "./config.js";
 
+/** fetch + body, given up after `ms`. */
+async function fetchText(url, init, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error(`no answer within ${ms / 1000} s`)),
+    ms,
+  );
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    return { res, text: await res.text() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 let currentAgentToken = null;
 let tokenMintedAt = 0;
 let tokenTtlSeconds = 0;
@@ -52,12 +67,15 @@ async function request(
   // 2), which is about a whole new attempt repeating Attempt 1's work.
   if (attemptIdempotencyKey)
     headers["X-Attempt-Idempotency-Key"] = attemptIdempotencyKey;
-  const res = await fetch(`${config.backend.url}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
+  const { res, text } = await fetchText(
+    `${config.backend.url}${path}`,
+    {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    },
+    30_000,
+  );
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
     const err = new Error(
@@ -123,17 +141,17 @@ export const backendClient = {
   getHealth: () => request("GET", "/api/actions/health"),
   listOrders: (filter = {}) =>
     request("GET", `/api/actions/orders${query(filter)}`),
-  getOrder: (id) => request("GET", `/api/actions/orders/${id}`),
+  getOrder: (id) => request("GET", `/api/actions/orders/${encodeURIComponent(id)}`),
   listProducts: (filter = {}) =>
     request("GET", `/api/actions/products${query(filter)}`),
 
   // ── Mutating tools ──────────────────────────────────────────────────
   updateOrderStatus: (id, status) =>
-    request("PATCH", `/api/actions/orders/${id}/status`, { status }),
+    request("PATCH", `/api/actions/orders/${encodeURIComponent(id)}/status`, { status }),
   deleteOrders: (filter) =>
     request("DELETE", "/api/actions/orders", { filter }),
   updatePrice: (sku, price) =>
-    request("PATCH", `/api/actions/products/${sku}/price`, { price }),
+    request("PATCH", `/api/actions/products/${encodeURIComponent(sku)}/price`, { price }),
   insertProduct: (product) => request("POST", "/api/actions/products", product),
   deleteProducts: (filter) =>
     request("DELETE", "/api/actions/products", { filter }),
@@ -142,8 +160,8 @@ export const backendClient = {
 
   // ── Credential + delegation ─────────────────────────────────────────
   requestCredential: (body) => request("POST", "/api/credentials", body),
-  delegateTask: ({ toActor, goal, authorityEnvelope }) =>
-    request("POST", "/api/delegations", { toActor, goal, authorityEnvelope }),
+  delegateTask: ({ toActor, goal }) =>
+    request("POST", "/api/delegations", { toActor, goal }),
 
   // ── Detection-only (Agent D) ────────────────────────────────────────
   createFinding: ({
@@ -164,9 +182,9 @@ export const backendClient = {
     request("PATCH", `/api/actions/findings/${findingId}`, { detail }),
 
   // ── Task lookup ─────────────────────────────────────────────────────
-  getTask: (taskId) => request("GET", `/api/tasks/${taskId}`),
+  getTask: (taskId) => request("GET", `/api/tasks/${encodeURIComponent(taskId)}`),
   completeTask: (taskId, outcome) =>
-    request("POST", `/api/tasks/${taskId}/complete`, { outcome }),
+    request("POST", `/api/tasks/${encodeURIComponent(taskId)}/complete`, { outcome }),
 
   // Live status for the dashboard. Fire and forget: it must never slow
   // down or fail the work it describes.
@@ -196,15 +214,15 @@ export function createAttemptToolClient(token, attemptIdempotencyKey = null) {
     listOrders: (filter = {}) =>
       request("GET", `/api/actions/orders${query(filter)}`, undefined, opts),
     getOrder: (id) =>
-      request("GET", `/api/actions/orders/${id}`, undefined, opts),
+      request("GET", `/api/actions/orders/${encodeURIComponent(id)}`, undefined, opts),
     listProducts: (filter = {}) =>
       request("GET", `/api/actions/products${query(filter)}`, undefined, opts),
     updateOrderStatus: (id, status) =>
-      request("PATCH", `/api/actions/orders/${id}/status`, { status }, opts),
+      request("PATCH", `/api/actions/orders/${encodeURIComponent(id)}/status`, { status }, opts),
     deleteOrders: (filter) =>
       request("DELETE", "/api/actions/orders", { filter }, opts),
     updatePrice: (sku, price) =>
-      request("PATCH", `/api/actions/products/${sku}/price`, { price }, opts),
+      request("PATCH", `/api/actions/products/${encodeURIComponent(sku)}/price`, { price }, opts),
     insertProduct: (product) =>
       request("POST", "/api/actions/products", product, opts),
     deleteProducts: (filter) =>

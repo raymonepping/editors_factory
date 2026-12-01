@@ -8,7 +8,7 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mentionsATool } from "../src/runtime.js";
+import { mentionsATool, nudgeFor } from "../src/runtime.js";
 
 const TOOLS = [
   "delegate_task",
@@ -57,5 +57,15 @@ describe("mentionsATool", () => {
       mentionsATool("Let me get some coffee and list my priorities.", TOOLS),
       false,
     );
+  });
+});
+
+describe("nudgeFor()", () => {
+  test("a cut-off reply is asked to continue, whatever it says", () => {
+    assert.match(nudgeFor({ content: "Order 9 is", truncated: true }, TOOLS), /cut off/);
+  });
+  test("a described tool is asked for; a conclusion is left alone", () => {
+    assert.match(nudgeFor({ content: "I will call delegate_task now." }, TOOLS), /No tool call was made/);
+    assert.equal(nudgeFor({ content: "All five orders are fixed." }, TOOLS), null);
   });
 });

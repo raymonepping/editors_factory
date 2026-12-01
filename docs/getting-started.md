@@ -97,14 +97,20 @@ export VAULT_ADDR=https://127.0.0.1:18200
 export VAULT_CACERT="$PWD/vault-tls/ca-chain.pem"
 terraform -chdir=terraform/vault-platform output -raw factory_api_role_id
 terraform -chdir=terraform/vault-platform output -raw identity_secrets_role_id
+terraform -chdir=terraform/vault-platform output -raw approle_rotator_role_id
+terraform -chdir=terraform/vault-platform output -raw control_group_authorizer_role_id
 export VAULT_NAMESPACE=factory
 vault write -f auth/approle/role/factory-api/secret-id
 vault write -f auth/approle/role/identity-secrets/secret-id
+vault write -f auth/approle/role/approle-rotator/secret-id
+vault write -f auth/approle/role/control-group-authorizer/secret-id
 ```
 
-Copy the two role IDs and their returned `secret_id`s into
+Copy the role IDs and their returned `secret_id`s into
 `FACTORY_VAULT_ROLE_ID`/`FACTORY_VAULT_SECRET_ID` and
-`IDENTITY_SECRETS_ROLE_ID`/`IDENTITY_SECRETS_SECRET_ID` in `.env`, then
+`IDENTITY_SECRETS_ROLE_ID`/`IDENTITY_SECRETS_SECRET_ID`,
+`ROTATOR_ROLE_ID`/`ROTATOR_SECRET_ID` and
+`CONTROL_GROUP_AUTHORIZER_ROLE_ID`/`CONTROL_GROUP_AUTHORIZER_SECRET_ID` in `.env`, then
 apply the Sentinel endpoint policies:
 
 ```sh

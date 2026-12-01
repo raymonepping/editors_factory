@@ -11,7 +11,7 @@ networks:
 
 services:
   ollama:
-    image: docker.io/ollama/ollama:latest
+    image: docker.io/ollama/ollama:0.40.18
     container_name: factory-ollama
     hostname: ollama
     restart: unless-stopped

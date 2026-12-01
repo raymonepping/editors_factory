@@ -48,7 +48,7 @@ CREATE OR REPLACE FUNCTION set_order_status(p_order_id integer, p_status text)
 RETURNS orders
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp -- last: otherwise a caller's temporary table wins
 AS $$
 DECLARE
     current_status text;

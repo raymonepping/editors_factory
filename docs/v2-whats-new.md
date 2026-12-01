@@ -32,7 +32,7 @@ v1 established "scoped authority contains a wrong action." v2 adds: **retry the 
 
 ## What's explicitly unchanged
 
-v1's fixed chain is still the default and still works exactly as before — v2 is a second engine registered beside it (`backend/src/orchestrator/index.js`), not a replacement. The identity boundaries, the authority-by-agent table, the Control Groups supervised-approval path, and "no agent container ever holds a Vault credential" all hold identically for both modes. Nothing about v1's own demo narrative changed to make room for v2.
+v1's fixed chain is still the default and still works exactly as before — v2 is a second engine beside it (`backend/src/orchestrator/dag-engine.js`), not a replacement. The identity boundaries, the authority-by-agent table, the Control Groups supervised-approval path, and "no agent container ever holds a Vault credential" all hold identically for both modes. Nothing about v1's own demo narrative changed to make room for v2.
 
 ## What v2 got wrong on the way
 

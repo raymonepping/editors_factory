@@ -13,7 +13,11 @@
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { classify } from "../identities/agent-d.js";
+import {
+  classify,
+  pendingRevocationTimers,
+  trackLeaseLifecycle,
+} from "../identities/agent-d.js";
 
 const issued = {
   type: "credential_events",
@@ -83,5 +87,44 @@ describe("agent-d classify(): credential_events lifecycle", () => {
       },
     });
     assert.equal(signal, null);
+  });
+});
+
+describe("agent-d lingering-lease watch (D-104)", () => {
+  const lease = (attempt_id, authority_status) =>
+    trackLeaseLifecycle({
+      type: "dag_node_attempts",
+      payload: { node_id: "n", attempt_id, vault_lease_id: "l", authority_status },
+    });
+  const node = (status) =>
+    trackLeaseLifecycle({
+      type: "dag_nodes",
+      payload: { node_id: "n", node_key: "remediate", status },
+    });
+
+  test("working with a credential is not watched; ending with one is, until it is revoked", () => {
+    lease("a1", "active");
+    node("running");
+    assert.equal(pendingRevocationTimers.has("a1"), false);
+    node("completed");
+    assert.equal(pendingRevocationTimers.has("a1"), true);
+    lease("a1", "revoked");
+    assert.equal(pendingRevocationTimers.has("a1"), false);
+    node("failed"); // no lease held any more
+    assert.equal(pendingRevocationTimers.size, 0);
+  });
+
+  test("a timed-out attempt is watched too", () => {
+    lease("a2", "active");
+    trackLeaseLifecycle({
+      type: "DAG_ATTEMPT_TIMED_OUT",
+      payload: { node_id: "n", node_key: "remediate", attempt_id: "a2" },
+    });
+    assert.equal(pendingRevocationTimers.has("a2"), true);
+    trackLeaseLifecycle({
+      type: "EVIDENCE_LEASE_REVOKED",
+      payload: { node_id: "n", attempt_id: "a2" },
+    });
+    assert.equal(pendingRevocationTimers.size, 0);
   });
 });

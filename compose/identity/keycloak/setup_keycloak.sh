@@ -151,22 +151,6 @@ ensure_client() {
   echo "$uuid"
 }
 
-get_client_secret() {
-  "$KC" get "clients/$1/client-secret" -r "$REALM" 2>/dev/null |
-    { grep -m1 '"value" *:' || true; } | sed -E 's/.*"value" *: *"([^"]*)".*/\1/'
-}
-
-# prompts/v3/03_00's spike client (factory-agentic-iam-spike) and its
-# authorization_details mapper lived here, torn down by
-# prompts/v3/03_01: 03_00's own findings confirmed Keycloak cannot
-# produce a Vault-acceptable token at all (a legacy `typ` body claim
-# no protocol mapper can override — see
-# prompts/v3/03_00_findings.md and 03_01's own Phase 4), so v3's real
-# credential path mints its own tokens instead
-# (terraform/vault-secrets' v3_jwt_signing_key, factory-api) rather
-# than going through Keycloak. Nothing here recreates that client.
-
-# ── groups claim mapper on the client ─────────────────────────────────────
 ensure_group_claim_mapper() {
   local uuid="$1"
   local existing
@@ -201,14 +185,6 @@ CLIENT_UUID=$(ensure_client | tail -1)
 echo "-> groups claim mapper"
 ensure_group_claim_mapper "$CLIENT_UUID"
 
-SECRET=$(get_client_secret "$CLIENT_UUID")
-
 echo
-echo "================================================================"
-echo "Keycloak realm '$REALM' ready."
-echo "Client:  $CLIENT_ID"
-echo "Secret:  $SECRET"
-echo
-echo "Add to .env (never commit):"
-echo "  FACTORY_OIDC_CLIENT_SECRET=$SECRET"
-echo "================================================================"
+echo "Keycloak realm '$REALM' ready. Client: $CLIENT_ID"
+echo "(its secret: Vault KV secret/identity/oidc-client-secret)"

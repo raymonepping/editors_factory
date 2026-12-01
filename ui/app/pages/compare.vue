@@ -34,7 +34,6 @@ const REVOKED: Record<string, string> = {
   task_completed: 'task completed',
   task_failed: 'task failed',
   task_deadline_exceeded: 'task deadline passed',
-  policy_denial_containment: 'denied action',
   attempt_completed: 'attempt completed',
   attempt_failed: 'attempt failed',
 }
@@ -54,9 +53,7 @@ function lifetimes(r: RunSummary): Cell[] {
     : NONE
 }
 function authority(r: RunSummary): Cell[] {
-  return r.authority?.length
-    ? [...r.authority].sort().map((a) => ({ text: a, tone: DESTRUCTIVE_ACTIONS.has(a) ? 'critical' : undefined }))
-    : [{ text: 'Not recorded in this workflow' }]
+  return [...r.authority].sort().map((a) => ({ text: a, tone: DESTRUCTIVE_ACTIONS.has(a) ? 'critical' : undefined }))
 }
 function decisions(r: RunSummary, result: 'ALLOW' | 'DENY'): Cell[] {
   const rows = r.decisions.filter((d) => d.result === result)

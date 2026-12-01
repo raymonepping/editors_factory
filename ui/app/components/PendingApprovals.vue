@@ -70,7 +70,10 @@ onUnmounted(() => {
             <span class="mono approval-role">{{ p.role }}</span>
             <span class="approval-actor">requested by {{ p.actorId }}</span>
           </div>
-          <div class="approval-reason">
+          <div v-if="p.exception" class="approval-reason">
+            Change order {{ p.exception.orderId }} from {{ p.exception.from }} to {{ p.exception.to }}, outside the task's mandate. Reason given: “{{ p.exception.reason }}”
+          </div>
+          <div v-else class="approval-reason">
             Second credential request in this run — withheld pending human review.
           </div>
         </div>

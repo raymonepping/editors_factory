@@ -35,20 +35,35 @@ export VAULT_TOKEN
 VAULT_TOKEN=$(cat "$ADMIN_TOKEN_FILE")
 export VAULT_NAMESPACE=factory
 
-current_or_generate() {
+# The current value, or what the rest of the arguments print if there is none.
+current_or() {
   local path=$1 field=$2
-  vault kv get -field="$field" "$path" 2>/dev/null || openssl rand -hex 24
+  shift 2
+  local value err
+  err=$(mktemp)
+  if value=$(vault kv get -field="$field" "$path" 2>"$err"); then
+    printf '%s' "$value"
+  elif grep -qiE 'no value found|not present in secret' "$err"; then
+    "$@"
+  else
+    # Anything else (sealed, forbidden, unreachable) is not "missing": a new
+    # value here would replace a secret that exists.
+    cat "$err" >&2
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
 }
 
-agent_a_token=$(current_or_generate secret/agents/bearer-tokens agent_a)
-agent_b_token=$(current_or_generate secret/agents/bearer-tokens agent_b)
-agent_c_token=$(current_or_generate secret/agents/bearer-tokens agent_c)
-agent_d_token=$(current_or_generate secret/agents/bearer-tokens agent_d)
-jwt_signing_secret=$(current_or_generate secret/backend/jwt-signing-secret value)
-cli_operator_token=$(current_or_generate secret/backend/cli-operator-token value)
-oidc_client_secret=$(current_or_generate secret/identity/oidc-client-secret value)
-ldap_admin_password=$(current_or_generate secret/identity/ldap-admin-password value)
-keycloak_admin_password=$(current_or_generate secret/identity/keycloak-admin-password value)
+agent_a_token=$(current_or secret/agents/bearer-tokens agent_a openssl rand -hex 24)
+agent_b_token=$(current_or secret/agents/bearer-tokens agent_b openssl rand -hex 24)
+agent_c_token=$(current_or secret/agents/bearer-tokens agent_c openssl rand -hex 24)
+agent_d_token=$(current_or secret/agents/bearer-tokens agent_d openssl rand -hex 24)
+jwt_signing_secret=$(current_or secret/backend/jwt-signing-secret value openssl rand -hex 24)
+cli_operator_token=$(current_or secret/backend/cli-operator-token value openssl rand -hex 24)
+oidc_client_secret=$(current_or secret/identity/oidc-client-secret value openssl rand -hex 24)
+ldap_admin_password=$(current_or secret/identity/ldap-admin-password value openssl rand -hex 24)
+keycloak_admin_password=$(current_or secret/identity/keycloak-admin-password value openssl rand -hex 24)
 # prompts/v3/03_01: unlike every value above, this one is never
 # randomly generated here — it must be a real RSA private key matching
 # the public key registered in the v3 oauth-resource-server profile
@@ -56,10 +71,10 @@ keycloak_admin_password=$(current_or_generate secret/identity/keycloak-admin-pas
 # via `openssl genrsa` into .secrets/vault/v3-jwt-signing-key.pem
 # (gitignored); this reads the current Vault value if one already
 # exists (idempotent pass-through, same as every value above), else
-# falls back to that generated file rather than current_or_generate's
-# own openssl-rand-hex fallback, which would produce a value that
+# falls back to that generated file rather than to a random value, which
+# would produce a value that
 # doesn't match the registered public key at all.
-v3_jwt_signing_key=$(vault kv get -field=value secret/backend/v3-jwt-signing-key 2>/dev/null || cat "$VAULT_PROJECT_ROOT/.secrets/vault/v3-jwt-signing-key.pem")
+v3_jwt_signing_key=$(current_or secret/backend/v3-jwt-signing-key value cat "$VAULT_PROJECT_ROOT/.secrets/vault/v3-jwt-signing-key.pem")
 
 # terraform/vault-secrets/main.tf's own provider block already declares
 # namespace = "factory" — leaving VAULT_NAMESPACE=factory set here too
@@ -69,18 +84,19 @@ v3_jwt_signing_key=$(vault kv get -field=value secret/backend/v3-jwt-signing-key
 # this exact thing). Unset both before handing off to Terraform.
 unset VAULT_TOKEN VAULT_NAMESPACE
 terraform -chdir=terraform/vault-secrets init -input=false
+# As environment, not arguments: a process list shows those.
+export TF_VAR_agent_a_token="$agent_a_token"
+export TF_VAR_agent_b_token="$agent_b_token"
+export TF_VAR_agent_c_token="$agent_c_token"
+export TF_VAR_agent_d_token="$agent_d_token"
+export TF_VAR_jwt_signing_secret="$jwt_signing_secret"
+export TF_VAR_cli_operator_token="$cli_operator_token"
+export TF_VAR_oidc_client_secret="$oidc_client_secret"
+export TF_VAR_ldap_admin_password="$ldap_admin_password"
+export TF_VAR_keycloak_admin_password="$keycloak_admin_password"
+export TF_VAR_v3_jwt_signing_key="$v3_jwt_signing_key"
 VAULT_TOKEN=$(cat "$ADMIN_TOKEN_FILE") \
-  terraform -chdir=terraform/vault-secrets apply -auto-approve \
-  -var="agent_a_token=$agent_a_token" \
-  -var="agent_b_token=$agent_b_token" \
-  -var="agent_c_token=$agent_c_token" \
-  -var="agent_d_token=$agent_d_token" \
-  -var="jwt_signing_secret=$jwt_signing_secret" \
-  -var="cli_operator_token=$cli_operator_token" \
-  -var="oidc_client_secret=$oidc_client_secret" \
-  -var="ldap_admin_password=$ldap_admin_password" \
-  -var="keycloak_admin_password=$keycloak_admin_password" \
-  -var="v3_jwt_signing_key=$v3_jwt_signing_key"
+  terraform -chdir=terraform/vault-secrets apply -auto-approve
 
 echo
 echo "Vault KV seeded. Next steps on a fresh cluster:"

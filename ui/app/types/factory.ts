@@ -117,6 +117,8 @@ export interface PendingApproval {
   taskId: string
   runId: string
   requestedAt: number
+  /** The change outside the task's mandate, or null for a second credential. */
+  exception: { orderId: number; from: string; to: string; reason: string } | null
 }
 
 export interface OrderRecord {
@@ -188,7 +190,7 @@ export interface RunSummary {
   started: string
   duration_seconds: number
   /** Corrector's recorded effective authority; null in v2, which has no delegation. */
-  authority: string[] | null
+  authority: string[]
   credentials: {
     role: string
     ttlSeconds: number

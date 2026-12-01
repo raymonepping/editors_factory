@@ -107,7 +107,7 @@ Delegation body:
 }
 ```
 
-The envelope is enforced: the recipient's task may do what the envelope names, within the recipient's ceiling, and nothing else. An envelope that names nothing the recipient may do is a 400. Delegating needs `delegation.create` in the caller's own task.
+`authorityEnvelope` may be left out: the recipient then gets what its role needs. The envelope is enforced: the recipient's task may do what the envelope names, within the recipient's ceiling, and nothing else. An envelope that names nothing the recipient may do is a 400. Delegating needs `delegation.create` in the caller's own task.
 
 Only Agent A accepts a direct human task. The API fixes valid agent-to-agent hops at A to B and B to C.
 

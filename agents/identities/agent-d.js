@@ -54,7 +54,9 @@ const LEASE_REVOCATION_GRACE_MS = 10_000;
 const nodeLeaseHistory = new Map();
 // attempt_id -> Node.js Timeout, cleared the moment EVIDENCE_LEASE_REVOKED
 // or a revoked dag_node_attempts row is observed for that attempt.
-const pendingRevocationTimers = new Map();
+export const pendingRevocationTimers = new Map();
+// node_id -> attempt_id that holds a lease right now.
+const heldLeases = new Map();
 
 // Destructive actions whose denial is worth a CONTAINED finding — a
 // DENY of a merely-informational action (like credential.request itself
@@ -313,47 +315,41 @@ export function classify({ type, payload }) {
 
 /**
  * v2 (prompts/v2/02_05): the timing half of the CRITICAL "lingering
- * lease" check — an attempt that held a lease reached a terminal
- * transition, but no EVIDENCE_LEASE_REVOKED followed within
- * LEASE_REVOCATION_GRACE_MS. Not expressible as a single classify()
- * mapping (it depends on the ABSENCE of a later event, not the presence
- * of one), so this runs alongside it, driven from the same onEvent
+ * lease" check — an attempt that held a lease ended, but its revocation did
+ * not follow within LEASE_REVOCATION_GRACE_MS. Not expressible as a single
+ * classify() mapping (it depends on the ABSENCE of a later event, not the
+ * presence of one), so this runs alongside it, driven from the same onEvent
  * stream, and calls recordFinding() directly rather than returning a
- * signal for onEvent to record.
+ * signal for onEvent to record. The clock starts when the attempt ENDS: while
+ * it works, holding its credential is what it should do.
  */
-export function trackLeaseLifecycle(event) {
-  const { type, payload } = event;
-
-  if (
-    type === "dag_node_attempts" &&
-    payload.vault_lease_id &&
-    payload.authority_status === "active"
-  ) {
-    // Only attempts that actually hold a lease need a revocation watch —
-    // triage/investigate never request a credential and would otherwise
-    // always false-positive here.
-    scheduleRevocationCheck(
-      payload.attempt_id,
-      payload.node_id,
-      payload.node_key,
-    );
+export function trackLeaseLifecycle({ type, payload }) {
+  if (type === "dag_node_attempts" && payload.vault_lease_id) {
+    // Only attempts that actually hold a lease need a revocation watch.
+    if (payload.authority_status === "active") {
+      heldLeases.set(payload.node_id, payload.attempt_id);
+      return;
+    }
+    if (payload.authority_status === "revoked") leaseGone(payload.attempt_id);
     return;
   }
-
-  if (
-    (type === "EVIDENCE_LEASE_REVOKED" || type === "DAG_ATTEMPT_TIMED_OUT") &&
-    payload.attempt_id
-  ) {
-    clearPendingRevocationCheck(payload.attempt_id);
+  if (type === "EVIDENCE_LEASE_REVOKED") {
+    leaseGone(payload.attempt_id);
     return;
   }
+  const ended =
+    type === "DAG_ATTEMPT_TIMED_OUT" ||
+    (type === "dag_nodes" && ["completed", "failed"].includes(payload.status));
+  const attemptId = heldLeases.get(payload.node_id);
+  if (ended && attemptId) {
+    scheduleRevocationCheck(attemptId, payload.node_key);
+  }
+}
 
-  if (
-    type === "dag_node_attempts" &&
-    payload.authority_status === "revoked" &&
-    payload.attempt_id
-  ) {
-    clearPendingRevocationCheck(payload.attempt_id);
+function leaseGone(attemptId) {
+  clearPendingRevocationCheck(attemptId);
+  for (const [nodeId, held] of heldLeases) {
+    if (held === attemptId) heldLeases.delete(nodeId);
   }
 }
 
@@ -365,19 +361,19 @@ function clearPendingRevocationCheck(attemptId) {
   }
 }
 
-function scheduleRevocationCheck(attemptId, nodeId, nodeKey) {
+function scheduleRevocationCheck(attemptId, nodeKey) {
   clearPendingRevocationCheck(attemptId); // defensive — should not double-fire
   const timer = setTimeout(() => {
     pendingRevocationTimers.delete(attemptId);
     recordFinding({
       severity: "critical",
-      title: `D-104: Lingering lease suspected: attempt ${attemptId} of "${nodeKey}" held a database credential with no observed revocation ${LEASE_REVOCATION_GRACE_MS / 1000}s after its own credential issuance. Confirm against scripts/vault-audit-crosscheck.py.`,
+      title: `D-104: Lingering lease suspected: attempt ${attemptId} of "${nodeKey}" ended, and its database credential was not revoked within ${LEASE_REVOCATION_GRACE_MS / 1000}s. Confirm against scripts/vault-audit-crosscheck.py.`,
       detail: null,
-      correlatesWithEventId: nodeId,
+      correlatesWithEventId: attemptId,
       correlatesWithEventType: "dag_node_attempts",
-    }).catch(() => {
-      // Best-effort — a failed finding write here must not crash the
-      // observer loop's own event processing.
+    }).catch((err) => {
+      // Must not crash the observer loop, and must not be silent either.
+      console.error("[agent-d] D-104 not stored:", err.message);
     });
   }, LEASE_REVOCATION_GRACE_MS);
   timer.unref?.();
@@ -422,6 +418,7 @@ async function narrate(signal, payload) {
 }
 
 let narrations = Promise.resolve();
+let latestRunId = null;
 
 export default {
   role: "Continuous Detection / Live Witness",
@@ -437,6 +434,8 @@ export default {
   // with the very agent the finding was about.
   async onEvent(event) {
     trackLeaseLifecycle(event);
+    const runId = event.payload?.run_id;
+    if (runId) latestRunId = runId;
 
     const signal = classify(event);
     if (!signal) return;
@@ -467,6 +466,8 @@ export default {
     // still run one at a time.
     if (transitioned && finding?.finding_id) {
       narrations = narrations.then(async () => {
+        // A reset since: nobody reads it, and a new run is waiting for the model.
+        if (runId !== latestRunId) return;
         const detail = await narrate(signal, event.payload);
         if (detail) {
           await backendClient.narrateFinding(finding.finding_id, detail);

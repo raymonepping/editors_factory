@@ -50,7 +50,8 @@ if printf '%s' "$tags" | jq -e --arg model "$OLLAMA_MODEL" \
 else
   echo "Pulling Ollama model: $OLLAMA_MODEL"
   if [ -n "${OLLAMA_API_URL:-}" ]; then
-    OLLAMA_HOST="$api_url" ollama pull "$OLLAMA_MODEL"
+    jq -n --arg model "$OLLAMA_MODEL" '{model: $model, stream: false}' |
+      curl -fsS "$api_url/api/pull" --data-binary @- >/dev/null
   else
     podman exec "$container_name" ollama pull "$OLLAMA_MODEL"
   fi

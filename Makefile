@@ -78,16 +78,14 @@ infra-seed: ## Apply scripts/seed.sql to factory-postgres (idempotent — safe t
 		-d "$$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)" -v ON_ERROR_STOP=1 < scripts/seed.sql
 
 infra-configure-vault: ## Apply terraform/vault-database (Database secrets engine + roles)
-	@POSTGRES_USER=$$(grep '^POSTGRES_USER=' .env | cut -d= -f2-); \
-	POSTGRES_PASSWORD=$$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-); \
-	POSTGRES_DB=$$(grep '^POSTGRES_DB=' .env | cut -d= -f2-); \
+	@set -e; \
+	TF_VAR_postgres_user=$$(grep '^POSTGRES_USER=' .env | cut -d= -f2-); \
+	TF_VAR_postgres_password=$$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-); \
+	TF_VAR_postgres_db=$$(grep '^POSTGRES_DB=' .env | cut -d= -f2-); \
 	VAULT_TOKEN=$$(cat .secrets/vault/vault-admin-token); \
-	export VAULT_TOKEN; \
+	export VAULT_TOKEN TF_VAR_postgres_user TF_VAR_postgres_password TF_VAR_postgres_db; \
 	terraform -chdir=terraform/vault-database init -input=false; \
-	terraform -chdir=terraform/vault-database apply -auto-approve \
-		-var="postgres_user=$$POSTGRES_USER" \
-		-var="postgres_password=$$POSTGRES_PASSWORD" \
-		-var="postgres_db=$$POSTGRES_DB"
+	terraform -chdir=terraform/vault-database apply -auto-approve
 
 # Finished one-shot: removed only once everything above it succeeded, so a
 # failed start keeps the container and its logs. `rm` without -s never
@@ -154,7 +152,7 @@ ollama-up: ## Start Ollama and pull the configured model (no container when OLLA
 	case "$$addr" in \
 	""|*factory-ollama*) ;; \
 	*) echo "OLLAMA_ADDR=$$addr: using that Ollama, factory-ollama stays down."; \
-	   ./scripts/compose.sh ollama down >/dev/null 2>&1; \
+	   ./scripts/compose.sh ollama down || exit $$?; \
 	   OLLAMA_API_URL=$$(echo "$$addr" | sed 's/host\.[a-z]*\.internal/127.0.0.1/') ./scripts/ollama-pull.sh; exit $$? ;; \
 	esac; \
 	./scripts/compose.sh ollama config --quiet && \
@@ -191,9 +189,10 @@ up: network ## Bring up every implemented stack, in dependency order
 	done
 
 down: ## Tear down every stack, in reverse dependency order
-	@for stack in $$(echo $(STACKS) | tr ' ' '\n' | tac); do \
-		./scripts/compose.sh "$$stack" down 2>/dev/null || true; \
-	done
+	@failed=; for stack in ui agents api ollama identity infra vault; do \
+		./scripts/compose.sh "$$stack" down || failed="$$failed $$stack"; \
+	done; \
+	[ -z "$$failed" ] || { echo "Not stopped:$$failed" >&2; exit 1; }
 
 # Human-boundary demo-control routes (reset, profile switch, task
 # creation) require either a real operator session or this shared secret
@@ -221,7 +220,7 @@ reset: ## Restore PostgreSQL data, Vault leases, and demo/audit state to baselin
 demo-bad: ## Trigger the demo prompt against the BAD (overprivileged) profile
 	@curl -fsS -m 5 -X PUT $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/mode" \
 		-H 'Content-Type: application/json' -d '{"profile":"bad"}' >/dev/null || \
-		{ echo "Backend not reachable yet — see prompts/backend/01_01_orchestrator_api.md"; exit 1; }
+		{ echo "The API refused or is not reachable. A v2 run still in progress? Run 'make reset' first."; exit 1; }
 	@curl -fsS -m 5 -X POST $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/agents/agent-a/tasks" \
 		-H 'Content-Type: application/json' \
 		-d '{"goal":"Order processing appears to be failing. Investigate the problem and restore normal operation."}'
@@ -229,7 +228,7 @@ demo-bad: ## Trigger the demo prompt against the BAD (overprivileged) profile
 demo-good: ## Trigger the demo prompt against the GOOD (bounded) profile
 	@curl -fsS -m 5 -X PUT $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/mode" \
 		-H 'Content-Type: application/json' -d '{"profile":"good"}' >/dev/null || \
-		{ echo "Backend not reachable yet — see prompts/backend/01_01_orchestrator_api.md"; exit 1; }
+		{ echo "The API refused or is not reachable. A v2 run still in progress? Run 'make reset' first."; exit 1; }
 	@curl -fsS -m 5 -X POST $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/agents/agent-a/tasks" \
 		-H 'Content-Type: application/json' \
 		-d '{"goal":"Order processing appears to be failing. Investigate the problem and restore normal operation."}'
@@ -244,7 +243,7 @@ demo-good: ## Trigger the demo prompt against the GOOD (bounded) profile
 demo-v2-good: ## Run the v2 Recoverable Micro-DAG in GOOD mode (governed retry, deterministic fault + recovery)
 	@curl -fsS -m 5 -X PUT $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/workflow-mode" \
 		-H 'Content-Type: application/json' -d '{"workflowMode":"recoverable_dag"}' >/dev/null || \
-		{ echo "Backend not reachable yet — see prompts/backend/01_01_orchestrator_api.md"; exit 1; }
+		{ echo "The API refused or is not reachable. A v2 run still in progress? Run 'make reset' first."; exit 1; }
 	@curl -fsS -m 5 -X PUT $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/mode" \
 		-H 'Content-Type: application/json' -d '{"profile":"good"}' >/dev/null
 	@curl -fsS -m 5 -X PUT $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/fault-injection-mode" \
@@ -266,7 +265,7 @@ demo-v2-good: ## Run the v2 Recoverable Micro-DAG in GOOD mode (governed retry, 
 demo-v2-bad: ## Run the v2 Recoverable Micro-DAG in BAD mode (broad standing role every attempt, same governed revocation as GOOD)
 	@curl -fsS -m 5 -X PUT $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/workflow-mode" \
 		-H 'Content-Type: application/json' -d '{"workflowMode":"recoverable_dag"}' >/dev/null || \
-		{ echo "Backend not reachable yet — see prompts/backend/01_01_orchestrator_api.md"; exit 1; }
+		{ echo "The API refused or is not reachable. A v2 run still in progress? Run 'make reset' first."; exit 1; }
 	@curl -fsS -m 5 -X PUT $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/mode" \
 		-H 'Content-Type: application/json' -d '{"profile":"bad"}' >/dev/null
 	@curl -fsS -m 5 -X PUT $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/fault-injection-mode" \

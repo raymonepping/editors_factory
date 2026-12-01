@@ -60,6 +60,19 @@ demoRouter.put(
           .status(400)
           .json({ error: 'profile must be "bad" or "good"' });
       }
+      const current = state.getCurrentRunId();
+      if (current) {
+        const { rows } = await getPool().query(
+          `SELECT status FROM dag_runs WHERE run_id = $1`,
+          [current],
+        );
+        if (rows[0]?.status === "running") {
+          return res.status(409).json({
+            error:
+              "A v2 DAG run is currently in progress for the active run — reset or let it finish before switching profile.",
+          });
+        }
+      }
       const previous = await audit.getActiveRun();
       if (previous) {
         await cleanupRunCredentials(previous.run_id, "profile_switch");

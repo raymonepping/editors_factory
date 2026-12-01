@@ -57,7 +57,12 @@ export async function chat({ messages, tools, signal, maxTokens }) {
     return { name: call.function?.name, arguments: args };
   });
 
-  return { role: "assistant", content: message.content || "", toolCalls };
+  return {
+    role: "assistant",
+    content: message.content || "",
+    toolCalls,
+    truncated: data.done_reason === "length", // stopped by num_predict
+  };
 }
 
 function safeParse(text) {

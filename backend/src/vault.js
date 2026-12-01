@@ -12,6 +12,21 @@ import { readFile } from "node:fs/promises";
 import { sign as cryptoSign, randomUUID } from "node:crypto";
 import { config } from "./config.js";
 
+/** fetch + body, given up after `ms`. */
+async function fetchText(url, init, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error(`no answer within ${ms / 1000} s`)),
+    ms,
+  );
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    return { res, text: await res.text() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readAgentToken() {
   const raw = await readFile(config.vault.tokenFile, "utf8");
   const token = raw.trim();
@@ -37,13 +52,15 @@ async function vaultRequest(method, path, { token, body, namespace } = {}) {
   if (ns) headers["X-Vault-Namespace"] = ns;
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
-  const res = await fetch(url, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-
-  const text = await res.text();
+  const { res, text } = await fetchText(
+    url,
+    {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    },
+    15_000,
+  );
   const data = text ? JSON.parse(text) : null;
 
   if (!res.ok) {
@@ -401,8 +418,16 @@ export async function renewTokenByAccessor(accessor, incrementSeconds = 120) {
   });
 }
 
-/** Revokes one lease by its exact lease_id. Treats 400/404 as already-revoked. */
+/**
+ * Revokes one lease by its exact lease_id. Treats 400/404 as already-revoked.
+ * A v3 lease lives in the root namespace, where this identity has no grant and
+ * where "not found" would say nothing: it is left to expire (see
+ * issueV3OAuthCredential), and never reported as revoked.
+ */
 export async function revokeLease(leaseId) {
+  if (leaseId.startsWith("database-v3/")) {
+    return { ok: false, status: "left_to_expire" };
+  }
   try {
     const parentToken = await readAgentToken();
     await vaultRequest("PUT", "sys/leases/revoke", {

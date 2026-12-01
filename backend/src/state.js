@@ -184,7 +184,7 @@ let activeAgentCCredential = null;
 // started (services/revocation.js's startCredentialRenewal). Stored here,
 // not in revocation.js, so the ONE existing choke point every terminal
 // boundary already calls — clearActiveAgentCCredential(), reached by
-// task completion, policy-denial cleanup, profile switch, and reset alike
+// task completion, profile switch, and reset alike
 // — also always stops it, rather than requiring each of those four call
 // sites to separately remember to.
 let renewalTimer = null;

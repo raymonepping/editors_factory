@@ -44,9 +44,9 @@ In the GOOD profile, the requested envelope is intersected with Agent C's bounde
 
 ## v2: a second execution engine
 
-`demo_runs.workflow_mode` selects between two engines registered in `backend/src/orchestrator/index.js`: `fixed_chain` (the task flow above, still the default) and `recoverable_dag`, a micro-DAG of triage → investigate → {remediate, notify} → verify nodes that agents claim, attempt, and can retry individually. The two engines are plain-function registrations under one contract, not a class hierarchy — no other backend module uses `class`, so this one doesn't either.
+`demo_runs.workflow_mode` selects between two ways of working: `fixed_chain` (the task flow above, still the default) and `recoverable_dag` (`backend/src/orchestrator/dag-engine.js`), a micro-DAG of triage → investigate → {remediate, notify} → verify nodes that agents claim, attempt, and can retry individually.
 
-Both engines run the same four agents under the same authority model and the same BAD/GOOD profile split described above. What changes is the unit of retry: the fixed chain restarts the whole run on failure, while the micro-DAG retries just the failed node, on its own newly issued credential. See [What's new in v2](v2-whats-new.md) for the full story and [Security model](security-model.md#attempt-scoped-credentials-v2) for how credential scoping works per attempt.
+Both run the same four agents under the same authority model and the same BAD/GOOD profile split described above. What changes is the unit of retry: the fixed chain restarts the whole run on failure, while the micro-DAG retries just the failed node, on its own newly issued credential. See [What's new in v2](v2-whats-new.md) for the full story and [Security model](security-model.md#attempt-scoped-credentials-v2) for how credential scoping works per attempt.
 
 ## Evidence model
 

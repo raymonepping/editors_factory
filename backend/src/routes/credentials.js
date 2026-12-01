@@ -1,6 +1,5 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
-import { requireActor } from "../middleware/agentAuth.js";
 import { agentJwtAuth } from "../middleware/agentJwtAuth.js";
 import {
   issueDatabaseCredential,
@@ -14,7 +13,10 @@ import { publishEvent } from "../events.js";
 import * as audit from "../audit.js";
 import * as state from "../state.js";
 import { authorityOf, checkAuthority } from "../policy.js";
-import { startCredentialRenewal } from "../services/revocation.js";
+import {
+  cleanupTaskCredentials,
+  startCredentialRenewal,
+} from "../services/revocation.js";
 import { requireHumanSession } from "../auth/index.js";
 import { requireRole } from "../auth/authorize.js";
 import {
@@ -199,12 +201,9 @@ async function issueAndRecordAttemptCredential({
 }
 
 /**
- * The only path to a PostgreSQL credential. Only agent-c may call this
- * (input/04.md: A and B never touch PostgreSQL) — enforced here at two
- * levels: requireActor('agent-c') (a wrong caller never even reaches
- * the policy check) and, independently, the same checkAuthority() every
- * other tool call goes through (so a DENY here produces an
- * authority_decisions row exactly like any other denial).
+ * The only path to a PostgreSQL credential. Only agent-c's authority ever
+ * includes credential.request (policy.js), so the same checkAuthority() every
+ * other tool call goes through refuses anyone else, with evidence.
  */
 credentialsRouter.post("/credentials", agentJwtAuth, async (req, res, next) => {
   try {
@@ -549,6 +548,7 @@ credentialsRouter.get(
       taskId: p.taskId,
       runId: p.runId,
       requestedAt: p.requestedAt,
+      exception: p.exception ?? null,
     }));
     res.json({ pending });
   },
@@ -574,6 +574,14 @@ credentialsRouter.post(
         return res.status(404).json({ error: "no such pending approval" });
       }
 
+      // The task it was for may have ended while the request waited.
+      if (!state.getTask(pending.taskId)) {
+        state.clearPendingApproval(approvalId);
+        return res
+          .status(409)
+          .json({ error: "the task this approval was for has ended" });
+      }
+
       const { approved } = await authorizeControlGroupRequest(
         pending.wrapAccessor,
       );
@@ -594,6 +602,8 @@ credentialsRouter.post(
         exception: pending.exception ?? null,
       });
 
+      // It replaces the task's own credential: take that one back.
+      await cleanupTaskCredentials(pending.taskId, "superseded");
       state.setActiveAgentCCredential({
         ...credential,
         role: pending.role,

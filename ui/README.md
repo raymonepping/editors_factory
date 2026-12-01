@@ -16,15 +16,19 @@ Requires `factory-api` reachable at `NUXT_PUBLIC_API_BASE` (default
 stack first: `make up` (or at minimum `make vault-up infra-up ollama-up
 api-up agents-up` from the repo root).
 
+## Tests
+
+```bash
+npm run typecheck
+npm run test:ui   # builds, then drives the dashboard against a stand-in API
+```
+
 ## Architecture
 
-- The browser connects **directly** to `factory-api`'s published port —
-  both for its live SSE stream (`GET /api/events/stream`, via the native
-  `EventSource` API) and for every REST call (`composables/useDemoApi.ts`).
-  There is no server-side proxy: this is a local, single-operator demo
-  tool with no login, so there is no session to protect behind a
-  same-origin boundary. `backend/src/index.js`'s own CORS comment has the
-  full reasoning.
+- REST calls go through the Nuxt server's `/gateway` route, so the session
+  cookie stays same-origin; it serves `api/` paths of `factory-api` and
+  nothing else. The live SSE stream (`GET /api/events/stream`) goes straight
+  to `factory-api`'s published port, with the session cookie.
 - `composables/useEventStream.ts` is the single source of live state —
   every component reads from it, not from its own polling loop. It is a
   module-level singleton: opening the page twice in the same tab still

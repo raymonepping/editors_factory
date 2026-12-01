@@ -15,13 +15,13 @@ const year = new Date().getFullYear()
 // Folded by default — keeps the footer compact; the legend is one click
 // away, not gone.
 const legendOpen = ref(false)
-if (import.meta.client) {
+onMounted(() => {
   try {
     legendOpen.value = localStorage.getItem('factory-footer:legend') === '1'
   } catch {
     // Private browsing / storage disabled — stays folded.
   }
-}
+})
 function toggleLegend() {
   legendOpen.value = !legendOpen.value
   if (import.meta.client) {

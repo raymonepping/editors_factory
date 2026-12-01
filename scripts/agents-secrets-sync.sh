@@ -44,6 +44,8 @@ export VAULT_ADDR="${VAULT_ADDR:-https://127.0.0.1:18200}"
 export VAULT_CACERT="$REPO_ROOT/vault-tls/ca-chain.pem"
 export VAULT_NAMESPACE=factory
 
+# Each value is read into a variable first: a failed read then stops the
+# script (set -e) instead of writing an empty token.
 set_env_line() {
   local key=$1 value=$2
   if grep -q "^${key}=" .env; then
@@ -53,11 +55,16 @@ set_env_line() {
   fi
 }
 
-set_env_line AGENT_A_TOKEN "$(vault kv get -field=agent_a secret/agents/bearer-tokens)"
-set_env_line AGENT_B_TOKEN "$(vault kv get -field=agent_b secret/agents/bearer-tokens)"
-set_env_line AGENT_C_TOKEN "$(vault kv get -field=agent_c secret/agents/bearer-tokens)"
-set_env_line AGENT_D_TOKEN "$(vault kv get -field=agent_d secret/agents/bearer-tokens)"
-set_env_line FACTORY_CLI_OPERATOR_TOKEN "$(vault kv get -field=value secret/backend/cli-operator-token)"
+value=$(vault kv get -field=agent_a secret/agents/bearer-tokens)
+set_env_line AGENT_A_TOKEN "$value"
+value=$(vault kv get -field=agent_b secret/agents/bearer-tokens)
+set_env_line AGENT_B_TOKEN "$value"
+value=$(vault kv get -field=agent_c secret/agents/bearer-tokens)
+set_env_line AGENT_C_TOKEN "$value"
+value=$(vault kv get -field=agent_d secret/agents/bearer-tokens)
+set_env_line AGENT_D_TOKEN "$value"
+value=$(vault kv get -field=value secret/backend/cli-operator-token)
+set_env_line FACTORY_CLI_OPERATOR_TOKEN "$value"
 
 unset VAULT_TOKEN
 echo "Synced .env from Vault KV. Recreate the agent containers to pick up any changed token:"

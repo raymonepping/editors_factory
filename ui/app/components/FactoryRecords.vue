@@ -17,6 +17,7 @@ async function load(p: number) {
   loading.value = true
   try {
     const result = await getFactoryRecords(PAGE_SIZE, p * PAGE_SIZE)
+    if (!result.records.length && p > 0) return await load(0) // that page is gone
     records.value = result.records
     total.value = result.total
     page.value = p
@@ -35,12 +36,10 @@ onMounted(() => load(0))
 // disorienting, not helpful. Watches the shared event timeline (same
 // source every other panel reads) rather than opening a second
 // connection of its own.
+// Every data change, and the clean slate of a reset.
 watch(
-  () => timeline.value.length,
-  () => {
-    const newest = timeline.value.at(-1)
-    if (newest?.type === 'database_changes' && page.value === 0) load(0)
-  },
+  () => timeline.value.filter((e) => e.type === 'database_changes').length,
+  () => load(page.value),
 )
 
 function prev() { if (page.value > 0) load(page.value - 1) }

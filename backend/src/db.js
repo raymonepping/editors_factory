@@ -33,6 +33,12 @@ let renewalHeartbeat = null;
 // ran well past when it should have).
 const RENEWAL_HEARTBEAT_MS = 60_000;
 
+// Without a listener, a connection PostgreSQL closes between two queries (a
+// restart, a revoked role) is an unhandled error that ends this process.
+function connectionLost(err) {
+  console.error("[db] connection lost:", err.message);
+}
+
 async function createBackendPool() {
   const cred = await issueDatabaseCredential(
     "factory-backend-role",
@@ -46,8 +52,12 @@ async function createBackendPool() {
     password: cred.password,
     max: 5,
   });
+  newPool.on("error", connectionLost);
   // Fail fast on a bad credential rather than discovering it on first query.
-  await newPool.query("SELECT 1");
+  await newPool.query("SELECT 1").catch(async (err) => {
+    await newPool.end();
+    throw err;
+  });
   return { pool: newPool, cred };
 }
 
@@ -176,6 +186,7 @@ export async function verifyCredentialFresh() {
     password: poolCredential.password,
     connectionTimeoutMillis: 5000,
   });
+  client.on("error", connectionLost);
   await client.connect();
   try {
     await client.query("SELECT 1");
@@ -195,12 +206,6 @@ export async function query(text, params) {
   return p.query(text, params);
 }
 
-export function getPoolCredentialInfo() {
-  return poolCredential
-    ? { username: poolCredential.username, leaseId: poolCredential.leaseId }
-    : null;
-}
-
 /**
  * Opens a short-lived connection with a specific, already-issued
  * Vault credential (Agent C's active factory-bad-role/factory-good-role
@@ -208,6 +213,8 @@ export function getPoolCredentialInfo() {
  * each of these credentials is single-purpose and short-lived by
  * design (prompts/base_project/03_01_postgres_dynamic_creds.md).
  */
+const REFUSED_BY_POSTGRES = { 22: 400, 23: 409, 42501: 403 };
+
 export async function withAgentCredential(credential, fn) {
   const client = new Client({
     host: config.postgres.host,
@@ -216,9 +223,19 @@ export async function withAgentCredential(credential, fn) {
     user: credential.username,
     password: credential.password,
   });
+  client.on("error", connectionLost);
   await client.connect();
   try {
     return await fn(client);
+  } catch (err) {
+    // PostgreSQL refused the statement itself: bad input, a constraint, a
+    // missing grant. The agent can act on that, so it is told which. Anything
+    // else stays a 500: the platform broke.
+    const status =
+      REFUSED_BY_POSTGRES[err.code] ??
+      REFUSED_BY_POSTGRES[String(err.code).slice(0, 2)];
+    if (status) Object.assign(err, { status, publicMessage: err.message });
+    throw err;
   } finally {
     await client.end();
   }

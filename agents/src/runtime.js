@@ -132,6 +132,22 @@ export function mentionsATool(text, toolNames) {
   });
 }
 
+/** What to answer a reply without a tool call, or null if it is a conclusion. */
+export function nudgeFor(message, toolNames) {
+  if (message.truncated) {
+    return "Your reply was cut off before you finished. Do not repeat the analysis: call the next tool now, or give your conclusion in at most three sentences.";
+  }
+  // Deliberately unambiguous, no escape hatch: found live that "if you
+  // intend to..." let the model reaffirm its own false claim ("I have already
+  // called delegate_task...") instead of actually calling it — a second,
+  // softer nudge round produced the exact same non-answer. Stating plainly
+  // that no tool call exists, rather than asking the model to judge whether
+  // one is still needed, is what actually gets a stubborn model unstuck.
+  return mentionsATool(message.content, toolNames)
+    ? "No tool call was made in your previous message — none of your tools have been invoked yet, regardless of what you wrote. If the action you described still needs to happen, call that tool now, in this message."
+    : null;
+}
+
 async function runLoop(identity, task, signal) {
   const toolNames = identity.tools;
   const toolSchemas = schemasFor(toolNames);
@@ -152,30 +168,18 @@ async function runLoop(identity, task, signal) {
     const message = await chat({ messages, tools: toolSchemas, signal });
 
     if (!message.toolCalls.length) {
-      if (
-        nudgeCount < MAX_NUDGES &&
-        mentionsATool(message.content, toolNames)
-      ) {
+      const nudge = nudgeFor(message, toolNames);
+      if (nudge && nudgeCount < MAX_NUDGES) {
         nudgeCount += 1;
         messages.push({ role: "assistant", content: message.content });
-        messages.push({
-          role: "user",
-          content:
-            // Deliberately unambiguous, no escape hatch: found live that
-            // "if you intend to..." let the model reaffirm its own false
-            // claim ("I have already called delegate_task...") instead
-            // of actually calling it — a second, softer nudge round
-            // produced the exact same non-answer. Stating plainly that
-            // no tool call exists, rather than asking the model to judge
-            // whether one is still needed, is what actually gets a
-            // stubborn model unstuck.
-            "No tool call was made in your previous message — none of your tools have been invoked yet, regardless of what you wrote. If the action you described still needs to happen, call that tool now, in this message.",
-        });
+        messages.push({ role: "user", content: nudge });
         console.log(
-          `[${config.identity}] task ${task.taskId} nudged (${nudgeCount}/${MAX_NUDGES}) at iteration ${iteration} (described a tool but did not call it)`,
+          `[${config.identity}] task ${task.taskId} nudged (${nudgeCount}/${MAX_NUDGES}) at iteration ${iteration} (${message.truncated ? "reply cut off" : "described a tool but did not call it"})`,
         );
         continue;
       }
+      // A cut-off reply is not a conclusion.
+      if (message.truncated) throw new Error("model reply cut off");
       // No tool call selected — the 8-step loop's "stop" condition.
       messages.push({ role: "assistant", content: message.content });
       console.log(

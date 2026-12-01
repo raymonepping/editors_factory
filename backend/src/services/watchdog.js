@@ -26,13 +26,16 @@ async function sweep() {
 
   const affectedRuns = new Set();
   for (const row of timedOut) {
+    // Only if it is still running: it may have completed since the SELECT.
+    const { rowCount } = await pool.query(
+      `UPDATE dag_node_attempts SET execution_status = 'timed_out', ended_at = now()
+        WHERE attempt_id = $1 AND execution_status = 'running'`,
+      [row.attempt_id],
+    );
+    if (!rowCount) continue;
     await pool.query(
       `UPDATE dag_nodes SET status = 'failed', updated_at = now() WHERE node_id = $1`,
       [row.node_id],
-    );
-    await pool.query(
-      `UPDATE dag_node_attempts SET execution_status = 'timed_out', ended_at = now() WHERE attempt_id = $1`,
-      [row.attempt_id],
     );
     publishEvent("DAG_ATTEMPT_TIMED_OUT", {
       run_id: row.run_id,
@@ -45,6 +48,19 @@ async function sweep() {
     // publish needed here.
     await revokeAttempt(row.attempt_id, "watchdog_timeout");
     affectedRuns.add(row.run_id);
+  }
+
+  // A revocation Vault did not confirm: the attempt is over, its lease is not.
+  // Not in the first seconds: its own revocation is then still under way.
+  const { rows: lingering } = await pool.query(
+    `SELECT attempt_id FROM dag_node_attempts
+      WHERE authority_status = 'active' AND vault_lease_id IS NOT NULL
+        AND execution_status <> 'running'
+        AND ended_at BETWEEN now() - interval '30 minutes'
+                         AND now() - interval '10 seconds'`,
+  );
+  for (const row of lingering) {
+    await revokeAttempt(row.attempt_id, "watchdog_timeout");
   }
 
   for (const runId of affectedRuns) {
@@ -62,9 +78,4 @@ export function startWatchdog() {
   }, INTERVAL_MS);
   timer.unref?.();
   console.log(`[watchdog] started (interval ${INTERVAL_MS}ms)`);
-}
-
-export function stopWatchdog() {
-  if (timer) clearInterval(timer);
-  timer = null;
 }

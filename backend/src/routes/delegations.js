@@ -17,7 +17,8 @@ const ALLOWED_DELEGATIONS = { "agent-a": "agent-b", "agent-b": "agent-c" };
 
 /**
  * Agent-to-agent delegation. The recipient's task carries the requested
- * envelope, bounded by the recipient's own ceiling, and every action of that
+ * envelope (by default what its role needs in GOOD), bounded by the
+ * recipient's own ceiling, and every action of that
  * task is checked against it (policy.js, authorityOf): a narrower handover
  * really is narrower.
  */
@@ -29,7 +30,15 @@ delegationsRouter.post("/delegations", agentJwtAuth, async (req, res, next) => {
       return res.status(403).json({ error: `${fromActor} may not delegate` });
     }
 
-    const { goal, authorityEnvelope = [] } = req.body || {};
+    // A v2 attempt has no task to hand on: its run's steps are the delegation.
+    if (!req.taskId) {
+      return res.status(403).json({ error: "only a task can be delegated" });
+    }
+
+    const {
+      goal,
+      authorityEnvelope = effectiveAuthorityFor(toActor, "good"),
+    } = req.body || {};
     if (!goal) return res.status(400).json({ error: "goal is required" });
     if (!Array.isArray(authorityEnvelope)) {
       return res

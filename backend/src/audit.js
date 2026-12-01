@@ -154,7 +154,8 @@ export async function markCredentialRevoked(leaseId, reason = null) {
   // same publishEvent('credential_events', row) every other write to
   // this table already does.
   const { rows } = await getPool().query(
-    `UPDATE credential_events SET revoked_at = now(), revoked_reason = $2 WHERE lease_id = $1 RETURNING *`,
+    `UPDATE credential_events SET revoked_at = now(), revoked_reason = $2
+      WHERE lease_id = $1 AND revoked_at IS NULL RETURNING *`,
     [leaseId, reason],
   );
   if (rows[0]) publishEvent("credential_events", rows[0]);

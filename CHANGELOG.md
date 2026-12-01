@@ -12,9 +12,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The evidence, state, authority and demo-setting reads needed no login, any origin was allowed to read them with the user's session, and `/api/health` named the database login and lease. They now need a session or the CLI token, CORS allows only the dashboard, other origins cannot send commands, and health returns only its status.
 - A second, different mutation inside one v2 attempt was answered from the first one's cache: 200, never executed, never authorized, absent from the evidence. The attempt idempotency key now includes the call itself.
 - The delegated authority envelope was recorded but never enforced: every action was checked against the agent's role ceiling only, although the docs said otherwise. It now bounds every action of the delegated task, including delegating onward, and an agent hands over what the next one needs instead of a copy of its own rights.
+- The agents' database logins reached every table: BAD could rewrite the evidence and read login sessions, GOOD could read them. Both now reach the business tables only. Run `make infra-migrate` and `make infra-configure-vault`.
+- `set_order_status` looked in the caller's temporary tables first, so a GOOD login with direct SQL could supply its own mandate.
+- After sign-in, `//host` and `/\host` were accepted as the page to return to.
+- Approving a withheld credential left the one it replaced alive, and still issued one when its task had ended.
+- A credential was recorded as revoked without Vault confirming it: a v3 lease (other namespace), and a v2 attempt whose revocation failed.
+- The dashboard's gateway forwarded the session cookie to any host named in its path, and hid the request's origin from the API's check. It serves `api/` paths only and passes the origin on.
+- A v2 attempt's token could start a v1 chain through `/api/delegations`.
+- An operator approving a change outside the mandate did not see the order, the new status or the reason.
+- `make identity-bootstrap` printed the OIDC client secret and the demo passwords; `vault-v3-agent-registry-bootstrap.sh` sent the admin token without checking the certificate.
+- Libraries with published advisories updated: `body-parser` in the API, Nuxt 4.7.1 and its tools in the dashboard.
+- A failed read in `agents-secrets-sync.sh` wrote an empty token, and one in `vault-secrets-bootstrap.sh` replaced a secret that existed.
 
 ### Added
 
+- `npm --prefix ui run test:ui`: 20 checks of the built dashboard against a stand-in API. `backend/test/hardening.test.js`: one check per audit finding.
+- `.env.example` is in the repository (it was ignored), with the rotator's and the control-group authorizer's settings.
 - `OLLAMA_ADDR` in `.env` points the agents at another Ollama, such as a native one on the Mac; `make up` then leaves the container down, checks that Ollama answers and pulls the model. `docs/operations.md` has the measured models: `qwen3.5:9b` on the GPU finished every run.
 - Compare page (`/compare`, `GET /api/demo/compare`): the latest finished BAD and GOOD run side by side, from recorded evidence. Those runs now survive a reset.
 - Live run state in the dashboard: elapsed time, finished/failed/stalled, and each agent's current step (`agent_progress`). The end of a run is a recorded `task.completed` or `task.failed` event.
@@ -42,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The workflow engine registry nothing called (`orchestrator/index.js`, `fixed-chain-engine.js`), and five unused scripts: `verify-stack.sh`, `vault-restore-drill.sh`, `vault-license-inspect.sh`, `vault-license-parameters.sh`, `vault-create-root-token.sh`. The pull-request image scan, which could never build.
+
 - `ui`'s explicit top-level `vue-router` dependency (`^4.5.1`). Nuxt 4.5 bundles its own `vue-router@5.x` internally and the app itself only ever used Nuxt's auto-imported `useRoute`/`useRouter`; the redundant explicit v4 dependency was the direct cause of `npm --prefix ui run typecheck` crashing outright (see Fixed).
 
 ### Fixed
@@ -51,6 +66,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The micro-DAG's `verify` reported success unconditionally, so a run that repaired nothing finished as completed. It now fails while orders are inconsistent, and `remediate` can then be retried on a fresh credential.
 - A v2 run with `fail_after_mutation` left its first change out of the evidence, so a BAD run that deleted every inconsistent order could show no change at all. The change is now recorded before the injected failure.
 - Compare's "Corrector could have" was empty for v2 runs.
+- Discovery's D-104 (a credential still there after its attempt ended) was refused by the database every time, silently. It is stored now (migration 015), and its clock starts when the attempt ends instead of when its credential is issued.
+- A text order id, an unknown status, a constraint or a missing grant was a 500, which ended a v2 attempt. They are 400, 409 and 403 with PostgreSQL's reason, and a refused change no longer counts as "already applied".
+- Losing an idle database connection ended the API process.
+- A v2 retry found the previous attempt's revoked credential and failed on it. The watchdog could mark a step failed that had just completed. The profile could be switched during a v2 run. A restart forgot the v3 credential mechanism.
+- A denied action revoked the credential in v2 but not in v1. It revokes it in neither: nothing happened, and GOOD's own fallback needs the credential.
+- A model reply cut off at its token limit counted as the agent's conclusion, so a run could end with nothing done. The model is asked to continue, and a step whose reply stays cut off has failed.
+- A model-written handover list could leave the next agent without what it needs. The backend fills it in.
+- BAD changing an order that does not exist answered 200 and recorded a change.
+- `make down` did nothing on a Mac without `tac` and hid every failure. `make check` named the wrong Compose provider.
+- Calls to Vault and from the agents to the API had no time limit; an unconfirmed v2 revocation was not retried; a database connection lost outside the pool still ended the API.
+- A delete that matched nothing, or a price for an unknown product, was recorded as a change and raised a critical finding.
+- A run whose Assistant or Investigator stopped without handing over was "Finished"; it is "Ended early".
+- Terraform received passwords and tokens as command-line arguments.
+- Discovery kept asking the model to narrate findings of runs that were already reset.
+- The key countdown ignored renewals and the server's clock and called an expired key active; findings without a listed code showed as "Elevated"; a closed attempt panel still took the keyboard.
 - A panel that is folded by default stayed folded after a reload while its button said it was open.
 - `make status` listed no containers since the move to docker-compose.
 - The browser tab kept the old gold icon: the icon URL is versioned now.
