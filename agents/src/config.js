@@ -64,7 +64,3 @@ export const config = {
   maxIterations: optionalInt("AGENT_MAX_ITERATIONS", 15),
   taskTimeoutMs: optionalInt("AGENT_TASK_TIMEOUT_MS", 300_000),
 };
-
-export function validateConfigOnBoot() {
-  return config;
-}

@@ -113,18 +113,16 @@ async function handleAttempt(nodeConfig, claim, signal) {
     `[${config.identity}] claimed ${claim.nodeKey} attempt ${claim.attemptNumber} (attempt_id=${claim.attemptId})`,
   );
 
+  const work = beginWork(config.taskTimeoutMs);
   const heartbeatTimer = setInterval(() => {
     dagClient.heartbeat(claim.nodeId, claim.attemptToken).catch((err) => {
-      // A 409 here means the fencing token already moved on (watchdog
-      // timeout, or this attempt already completed/failed) — the
-      // interval will be cleared momentarily either way; nothing to
-      // recover, just stop spamming the log on every failure.
-      if (err.status !== 409) {
-        console.error(
-          `[${config.identity}] heartbeat failed for attempt ${claim.attemptId}:`,
-          err.message,
-        );
-      }
+      // 409: this attempt is over (timed out, or just reported). Anything
+      // still running for it only keeps its retry waiting.
+      if (err.status === 409) return work.stop("this attempt is over");
+      console.error(
+        `[${config.identity}] heartbeat failed for attempt ${claim.attemptId}:`,
+        err.message,
+      );
     });
   }, HEARTBEAT_INTERVAL_MS);
 
@@ -132,13 +130,8 @@ async function handleAttempt(nodeConfig, claim, signal) {
     claim.attemptToken,
     claim.attemptIdempotencyKey,
   );
-  const ctx = {
-    identity: config.identity,
-    client,
-    task: { effectiveAuthority: [] },
-  };
+  const ctx = { client };
 
-  const work = beginWork(config.taskTimeoutMs);
   try {
     const outputEvidence = await runNodeLoop(
       nodeConfig,

@@ -4,7 +4,6 @@ set -euo pipefail
 
 KC_URL="${KC_PUBLIC_URL:-http://localhost:8088}"
 REALM="factory"
-CLIENT_ID="factory-api"
 
 echo "Verifying OpenLDAP + Keycloak integration..."
 
@@ -13,17 +12,17 @@ echo -n "Checking OIDC discovery endpoint... "
 curl -fsS "${KC_URL}/realms/${REALM}/.well-known/openid-configuration" >/dev/null
 echo "OK"
 
-# 2. Test Direct Access Grants for demo accounts (to verify LDAP federation)
-# Temporarily test token acquisition directly
+# 2. Each demo account signs in to OpenLDAP with its own password, as Keycloak
+# does for it.
 test_user() {
   local user="$1"
   local pass="$2"
   local expected_role="$3"
   echo -n "Testing authentication for user '${user}' (${expected_role})... "
 
-  # Search OpenLDAP directly first
-  podman exec factory-openldap ldapsearch -x -H ldap://localhost -D "cn=admin,dc=factory,dc=local" -w factory-admin-secret -b "uid=${user},ou=people,dc=factory,dc=local" -s base >/dev/null 2>&1 || {
-    echo "FAILED (not found in OpenLDAP)"
+  podman exec factory-openldap ldapwhoami -x -H ldap://localhost \
+    -D "uid=${user},ou=people,dc=factory,dc=local" -w "$pass" >/dev/null 2>&1 || {
+    echo "FAILED (not found in OpenLDAP, or another password)"
     return 1
   }
   echo "OK"

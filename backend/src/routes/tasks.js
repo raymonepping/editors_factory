@@ -14,7 +14,6 @@ const DELEGATION_DEPTH = {
   "agent-a": 1,
   "agent-b": 2,
   "agent-c": 3,
-  "agent-d": 0,
 };
 
 /**
@@ -35,17 +34,10 @@ tasksRouter.post(
         });
       }
       const { goal } = req.body || {};
-      if (!goal) return res.status(400).json({ error: "goal is required" });
+      if (typeof goal !== "string" || !goal.trim())
+        return res.status(400).json({ error: "goal must be text" });
 
-      let runId = state.getCurrentRunId();
-      if (!runId) {
-        runId = await audit.startRun(
-          state.getProfile(),
-          state.getWorkflowMode(),
-        );
-        state.setCurrentRunId(runId);
-      }
-
+      const runId = state.getCurrentRunId();
       const traceId = randomUUID();
       const taskId = randomUUID();
       const effectiveAuthority = effectiveAuthorityFor(

@@ -342,6 +342,13 @@ def main():
                 "metadata not independently re-checkable this way"
             )
             continue
+        if lease_id.startswith("database-v3/"):
+            # v3: no child token and no Sentinel check, so none of their data.
+            print(
+                f"{lease_id:<68} {'FOUND':<8} {'FOUND':<8} {'n/a':<9} "
+                "v3 — lease corroborated; Vault's own OAuth checks apply instead"
+            )
+            continue
         notes = []
         if vault_info["agent"] != db_info["actor_id"]:
             notes.append(
@@ -436,18 +443,19 @@ def main():
     if verify_revocation:
         print()
         vault_env = get_vault_admin_env()
-        revoked_app_side = set()
-        if dag_attempts_by_lease:
-            revoked_rows = psql(
-                f"SELECT a.vault_lease_id FROM dag_node_attempts a "
-                f"JOIN dag_nodes n ON n.node_id = a.node_id "
-                f"WHERE n.run_id='{run_id}' AND a.authority_status = 'revoked'",
+        revoked_app_side = set(
+            psql(
+                f"SELECT lease_id FROM credential_events "
+                f"WHERE run_id='{run_id}' AND revoked_at IS NOT NULL",
                 pguser,
                 pgdb,
             )
-            revoked_app_side.update(revoked_rows)
+        )
         checked = 0
         for lease_id in db_leases:
+            if lease_id.startswith("database-v3/"):
+                print(f"SKIP — {lease_id}: root namespace, left to expire on its own.")
+                continue
             still_active = lease_lookup(
                 lease_id, vault_env["addr"], vault_env["cacert"], vault_env["token"]
             )
@@ -460,7 +468,7 @@ def main():
             app_says_revoked = lease_id in revoked_app_side
             if still_active and app_says_revoked:
                 print(
-                    f"FAIL — {lease_id}: app records authority_status='revoked' but Vault's "
+                    f"FAIL — {lease_id}: the app records it as revoked but Vault's "
                     f"own sys/leases/lookup still shows this lease active."
                 )
                 ok = False
@@ -478,18 +486,21 @@ def main():
     unwrap_count = sum(
         1 for l in db_leases if audit_leases.get(l, {}).get("via_unwrap")
     )
+    v3_count = sum(1 for l in db_leases if l.startswith("database-v3/"))
     print()
     if ok:
-        direct_count = len(db_leases) - unwrap_count
-        detail = (
-            f"{direct_count} directly issued, Sentinel-checked" if direct_count else ""
-        )
+        direct_count = len(db_leases) - unwrap_count - v3_count
+        details = []
+        if direct_count:
+            details.append(f"{direct_count} directly issued, Sentinel-checked")
         if unwrap_count:
-            detail += (
-                (", " if detail else "")
-                + f"{unwrap_count} delivered via a Control Group approval (lease corroborated; "
+            details.append(
+                f"{unwrap_count} delivered via a Control Group approval (lease corroborated; "
                 "see docs/security-model.md for what that path can and cannot independently re-verify)"
             )
+        if v3_count:
+            details.append(f"{v3_count} issued on the v3 path (lease corroborated)")
+        detail = ", ".join(details)
         print(
             f"PASS — all {len(db_leases)} credential_events row(s) for run {run_id} are "
             f"independently corroborated by Vault's own audit log ({detail})."

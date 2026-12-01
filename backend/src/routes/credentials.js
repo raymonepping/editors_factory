@@ -43,7 +43,7 @@ async function bindCredentialMandate({
   exception = null,
 }) {
   if (role !== "factory-good-role") return [];
-  const entries = await buildStandardMandate(task);
+  const entries = await buildStandardMandate();
   await bindMandate(credential.username, entries, {
     taskId: task?.taskId ?? null,
   });
@@ -175,6 +175,8 @@ async function issueAndRecordAttemptCredential({
     traceId,
     actorId,
   });
+  // Asked for again in the same attempt: the previous one goes back.
+  await cleanupTaskCredentials(null, "superseded");
   state.setActiveAgentCCredential({
     ...credential,
     role,
@@ -293,10 +295,7 @@ credentialsRouter.post("/credentials", agentJwtAuth, async (req, res, next) => {
     if (
       exception &&
       profile === "good" &&
-      (await isStandardChange(
-        dagContext ? null : state.getTask(taskId),
-        exception,
-      ))
+      (await isStandardChange(exception))
     ) {
       exception = null;
     }
@@ -307,37 +306,10 @@ credentialsRouter.post("/credentials", agentJwtAuth, async (req, res, next) => {
           "Mandate exceptions apply to the GOOD profile's fixed-chain workflow only. Call request_credential without an exception.",
       });
     }
-    if (dagContext && Number(dagContext.attemptNumber) > 1) {
-      // Authorized v2 retry — bypass hasPriorCredentialInRun's run-level
-      // anomaly heuristic entirely and issue directly, same as any other
-      // legitimate credential request. "Retry the work, not the
-      // authority": this is a fresh credential for a fresh attempt, not
-      // a reuse of Attempt 1's.
-      const credential = await issueAndRecordAttemptCredential({
-        role,
-        actorId,
-        runId,
-        traceId,
-        dagContext,
-      });
-      return res.status(201).json({
-        role,
-        leaseId: credential.leaseId,
-        ttlSeconds: credential.leaseDuration,
-        issued: true,
-        attemptNumber: dagContext.attemptNumber,
-        ...(role === "factory-good-role"
-          ? { mandate: credential.mandate }
-          : {}),
-      });
-    }
-
+    // v2, first attempt or retry: a fresh credential for exactly this attempt
+    // ("retry the work, not the authority"), tagged for Sentinel. The run-level
+    // anomaly check below is v1's: a retry is not an anomaly.
     if (dagContext) {
-      // v2 attempt 1 — not a retry, so no anomaly to bypass (this run
-      // has no prior credential yet either way), but still needs its
-      // dagContext attached so Sentinel sees factory_workflow_mode=
-      // "recoverable_dag" + the attempt fields, and needs the same
-      // per-attempt lease bookkeeping every v2 credential does.
       const credential = await issueAndRecordAttemptCredential({
         role,
         actorId,

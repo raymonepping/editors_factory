@@ -21,12 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A v2 attempt's token could start a v1 chain through `/api/delegations`.
 - An operator approving a change outside the mandate did not see the order, the new status or the reason.
 - `make identity-bootstrap` printed the OIDC client secret and the demo passwords; `vault-v3-agent-registry-bootstrap.sh` sent the admin token without checking the certificate.
+- Asking for a credential again inside one v2 attempt left the first one alive until it expired. It is now taken back.
+- A v2 attempt's token kept working after the attempt had ended, until the token expired. The attempt must now be running.
+- `verify_keycloak.sh` tested no login and held the LDAP administrator's password. It signs in as each demo user instead.
+- The secret-id rotator destroyed the old secret-id without checking that the new one had been written (a full disk).
+- `vault-audit-crosscheck.py --verify-revocation` compared v2 attempts only, and reported a v3 lease it had looked up in the wrong namespace as gone.
 - Libraries with published advisories updated: `body-parser` in the API, Nuxt 4.7.1 and its tools in the dashboard.
 - A failed read in `agents-secrets-sync.sh` wrote an empty token, and one in `vault-secrets-bootstrap.sh` replaced a secret that existed.
 
 ### Added
 
-- `npm --prefix ui run test:ui`: 20 checks of the built dashboard against a stand-in API. `backend/test/hardening.test.js`: one check per audit finding.
+- `npm --prefix ui run test:ui`: 22 checks of the built dashboard against a stand-in API. `backend/test/hardening.test.js`: one check per audit finding.
 - `.env.example` is in the repository (it was ignored), with the rotator's and the control-group authorizer's settings.
 - `OLLAMA_ADDR` in `.env` points the agents at another Ollama, such as a native one on the Mac; `make up` then leaves the container down, checks that Ollama answers and pulls the model. `docs/operations.md` has the measured models: `qwen3.5:9b` on the GPU finished every run.
 - Compare page (`/compare`, `GET /api/demo/compare`): the latest finished BAD and GOOD run side by side, from recorded evidence. Those runs now survive a reset.
@@ -61,6 +66,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A double click on Retry was accepted twice, and a v2 step could be handed out while an agent was working on it.
+- A delete filter PostgreSQL cannot read ended the attempt as a platform failure and answered its repeat with "already applied".
+- Requests in flight lost their database connection when the API renewed its own login (every 48 minutes).
+- A reply with two `delegate_task` calls created two tasks; a worker went on for minutes after losing its attempt, with the retry waiting behind it.
+- Discovery kept its risk level across v2 runs, so later alarms got no narration; D-005 called the five-minute BAD credential long-lived.
+- The approval panel hid the API's reason, and a graph fetched before a reset could appear after it.
+- Vault's status code was passed on as the API's own; it is now a 502. `make vault-status` asked vault-1 instead of the leader.
 - An agent task that timed out kept running: the loop went on calling the model and its tools, its credential kept being renewed, and it could still delegate. A timeout, turn limit, model error or reset now stops the work and revokes the credential; a crashed agent's credential is revoked at the task deadline.
 - GOOD runs stranded on an approval with nothing to decide: Corrector asked for an "exception" that its standard mandate already allows, and the API routed it to a human. Such a request now gets the normal credential, with no added authority; a real exception still needs a human and no longer blocks the task's own changes.
 - The micro-DAG's `verify` reported success unconditionally, so a run that repaired nothing finished as completed. It now fails while orders are inconsistent, and `remediate` can then be retried on a fresh credential.

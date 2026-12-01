@@ -30,6 +30,7 @@ beforeEach(() => {
     credentials: [],
     dag: null,
     resetFails: false,
+    dagDelay: 0,
     posts: [],
   }
 })
@@ -94,6 +95,10 @@ const routes = {
     recoverable_dag: { bad: null, good: null },
   }),
   'GET /api/credentials/pending': () => ({ pending: api.pending }),
+  'POST /api/credentials/pending/a1/authorize': () => {
+    api.pending = api.pending.slice(1)
+    return { status: 409, error: 'the task this approval was for has ended' }
+  },
   'GET /api/factory-records': () => ({ records: [], total: 0, limit: 5, offset: 0 }),
   'POST /api/agents/agent-a/tasks': () => {
     setTimeout(emit, 0, ...store('audit_events', {
@@ -112,7 +117,7 @@ const routes = {
   'POST /api/dag/runs': () => (api.dag = dagRun('running')),
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const path = new URL(req.url, API).pathname
   const cors = {
     'access-control-allow-origin': req.headers.origin || '*',
@@ -127,7 +132,10 @@ const server = http.createServer((req, res) => {
   }
   if (req.method !== 'GET') api.posts.push(`${req.method} ${path}`)
   let body = routes[`${req.method} ${path}`]?.()
-  if (!body && path.startsWith('/api/dag/runs/')) body = path.endsWith('/retry') ? { ok: true } : api.dag
+  if (!body && path.startsWith('/api/dag/runs/')) {
+    body = path.endsWith('/retry') ? { ok: true } : api.dag
+    if (req.method === 'GET') await pause(api.dagDelay)
+  }
   if (!body) body = { status: 404, error: 'not found' }
   res.writeHead(body.error ? body.status : 200, { 'content-type': 'application/json', ...cors })
   res.end(JSON.stringify(body))
@@ -314,6 +322,20 @@ describe('the micro-DAG page', () => {
     assert.equal(await button('Check again: Verify').count(), 1)
   })
 
+  test('a graph that arrives after a reset stays away', async () => {
+    api.mode.currentRunWorkflowMode = 'recoverable_dag'
+    api.dag = dagRun('running')
+    await open('/dag')
+    await page.waitForSelector('text=Run in progress')
+    api.dagDelay = 800
+    emit('dag_nodes', { run_id: api.mode.runId, node_id: 'triage', status: 'running' })
+    await pause(300) // the fetch is under way
+    await resetTwice()
+    await page.waitForSelector('text=No v2 run initialized yet')
+    await pause(1200)
+    assert.ok(await page.isVisible('text=No v2 run initialized yet'))
+  })
+
   test('a run that cannot be started as shown is reset first, in one click', async () => {
     await open('/dag')
     await button('Reset and start').click()
@@ -330,6 +352,18 @@ test('an approval says what is being approved', async () => {
   await open('/credentials')
   const row = await page.locator('.approval-row').innerText()
   assert.match(row, /Change order 2 from fulfilled to cancelled.*Customer asked/s)
+})
+
+test('an approval that is refused says why, and is gone', async () => {
+  api.pending = [{
+    approvalId: 'a1', role: 'factory-good-role', actorId: 'agent-c', taskId: 't', runId: 'r', requestedAt: 0,
+  }, {
+    approvalId: 'a2', role: 'factory-good-role', actorId: 'agent-c', taskId: 't2', runId: 'r', requestedAt: 0,
+  }]
+  await open('/credentials')
+  await button('Authorize').first().click()
+  await page.waitForSelector('.approval-error >> text=has ended')
+  assert.equal(await page.locator('.approval-row').count(), 1)
 })
 
 test('a credential past its lease is Expired, not Active', async () => {

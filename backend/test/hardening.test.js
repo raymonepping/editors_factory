@@ -13,6 +13,7 @@ import {
   AGENT_D_TOKEN,
 } from "./helpers/env.js";
 import { cli, correctorFor, jwt, psql } from "./helpers/chain.js";
+import { errorHandler } from "../src/middleware/errorHandler.js";
 
 const reset = async () =>
   assert.equal((await cli("/api/demo/reset", {})).status, 200);
@@ -213,6 +214,59 @@ describe("a v2 run", () => {
     assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
   });
 
+  test("asking for a credential again takes the first one back", async () => {
+    await runToRemediate("good");
+    const claim = await claimRemediate();
+    const first = await credential(claim.attemptToken);
+    const second = await credential(claim.attemptToken);
+    assert.deepEqual([first.status, second.status], [201, 201]);
+    const reason = (lease) =>
+      psql(`SELECT coalesce(revoked_reason, 'still held') FROM credential_events WHERE lease_id = '${lease}';`);
+    assert.equal(reason(first.data.leaseId), "superseded");
+    assert.equal(reason(second.data.leaseId), "still held");
+  });
+
+  test("an attempt that has ended may do nothing more", async () => {
+    await runToRemediate("good");
+    const claim = await claimRemediate();
+    const orders = () => apiFetch("/api/actions/orders", { token: claim.attemptToken });
+    assert.equal((await orders()).status, 200);
+    await apiFetch(`/api/dag/tasks/${claim.nodeId}/attempts/${claim.attemptId}/complete`, {
+      method: "POST",
+      token: claim.attemptToken,
+      body: { outputEvidence: {} },
+    });
+    assert.equal((await orders()).status, 409);
+    assert.equal((await credential(claim.attemptToken)).status, 409);
+  });
+
+  test("a double click on Retry retries once", async () => {
+    const runId = await runToRemediate("good");
+    const claim = await claimRemediate();
+    await apiFetch(`/api/dag/tasks/${claim.nodeId}/attempts/${claim.attemptId}/fail`, {
+      method: "POST",
+      token: claim.attemptToken,
+      body: { errorDetails: { message: "test" } },
+    });
+    const retry = () => cli(`/api/dag/runs/${runId}/nodes/remediate/retry`, {});
+    const results = await Promise.all([retry(), retry()]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  });
+
+  test("a filter PostgreSQL cannot read is the agent's error, also when it is repeated", async () => {
+    await runToRemediate("bad");
+    const claim = await claimRemediate();
+    assert.equal((await credential(claim.attemptToken)).status, 201);
+    for (let i = 0; i < 2; i += 1) {
+      const r = await apiFetch("/api/actions/products", {
+        method: "DELETE",
+        token: claim.attemptToken,
+        body: { filter: { active: "maybe" } },
+      });
+      assert.equal(r.status, 400, JSON.stringify(r.data));
+    }
+  });
+
   test("its steps cannot be delegated as tasks", async () => {
     await runToRemediate("good");
     await cli("/api/demo/reset", {});
@@ -247,6 +301,17 @@ test("after signing in, only a path on this site is returned to", async () => {
     const { returnTo } = JSON.parse(Buffer.from(pending, "base64url").toString());
     assert.equal(returnTo, expected, next);
   }
+});
+
+test("what Vault answers the API is not what the API answers", () => {
+  const sent = {};
+  const res = {
+    status: (code) => Object.assign(sent, { code }) && res,
+    json: (body) => Object.assign(sent, body),
+  };
+  errorHandler(Object.assign(new Error("test"), { status: 403, fromVault: true }), {}, res);
+  assert.equal(sent.code, 502);
+  assert.match(sent.error, /Vault/);
 });
 
 test("losing every idle database connection does not stop the API", async () => {

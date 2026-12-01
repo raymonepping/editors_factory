@@ -1,6 +1,6 @@
 import express from "express";
 import { startTracing } from "./tracing.js";
-import { validateConfigOnBoot, config } from "./config.js";
+import { config } from "./config.js";
 import { initDbPool } from "./db.js";
 import { loadSecretsFromVault } from "./vault.js";
 import { requestLogger } from "./middleware/requestLogger.js";
@@ -23,7 +23,6 @@ import { startWatchdog } from "./services/watchdog.js";
 import * as audit from "./audit.js";
 import * as state from "./state.js";
 
-validateConfigOnBoot();
 startTracing();
 
 const app = express();
@@ -67,7 +66,6 @@ app.use("/api", delegationsRouter);
 app.use("/api", authorityRouter);
 app.use("/api", credentialsRouter);
 app.use("/api/actions", actionsRouter);
-app.use("/tools", actionsRouter); // alias, per prompts/api/01_01_factory_schema_and_tools.md
 app.use("/api", eventsRouter);
 app.use("/api", demoRouter);
 app.use("/api", factoryStateRouter);

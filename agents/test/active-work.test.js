@@ -6,6 +6,7 @@ import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { config } from "../src/config.js";
 import { handleTask } from "../src/runtime.js";
+import { startDagWorker } from "../src/dagWorker.js";
 import { beginWork, stopAllWork, WorkStopped } from "../src/activeWork.js";
 
 const identity = { tools: ["get_health"], systemPrompt: () => "test" };
@@ -97,6 +98,36 @@ describe("task lifecycle", () => {
     await handleTask(identity, "task-1");
     assert.equal(count("/api/chat"), 2);
     assert.equal(completion().body.outcome, "completed");
+  });
+
+  test("one reply hands a task over once", async () => {
+    const delegate = { function: { name: "delegate_task", arguments: { agent: "agent-b", goal: "look" } } };
+    model = async () => ({ message: { tool_calls: [delegate, delegate] } });
+    await handleTask({ ...identity, tools: ["delegate_task"] }, "task-1");
+    assert.equal(count("/api/delegations"), 1);
+  });
+
+  test("an attempt that is over stops the work for it, and reports nothing", async (t) => {
+    let claims = 0;
+    const stub = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const { pathname } = new URL(url);
+      if (pathname === "/api/dag/tasks/claim")
+        return ++claims === 1
+          ? json({ nodeId: "n", nodeKey: "triage", attemptId: "a", attemptNumber: 1, attemptToken: "t" })
+          : new Response(null, { status: 204 });
+      if (pathname.endsWith("/heartbeat")) return json({ error: "stale" }, 409);
+      return stub(url, init);
+    };
+    model = hang;
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const worker = startDagWorker({ signal: controller.signal });
+    await new Promise((r) => setTimeout(r, 5500)); // the first heartbeat is at 5 s
+    assert.equal(claims, 2, "free for the next attempt");
+    assert.equal(calls.filter((c) => /attempts/.test(c.path)).length, 0);
+    controller.abort();
+    await worker;
   });
 
   test("finished work is no longer stoppable", () => {

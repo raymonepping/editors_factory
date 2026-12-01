@@ -42,7 +42,7 @@ export async function agentJwtAuth(req, res, next) {
   if (claims.attempt_id) {
     try {
       const { rows } = await getPool().query(
-        `SELECT n.current_fencing_token FROM dag_nodes n
+        `SELECT n.current_fencing_token, a.execution_status FROM dag_nodes n
            JOIN dag_node_attempts a ON a.node_id = n.node_id
           WHERE a.attempt_id = $1`,
         [claims.attempt_id],
@@ -50,7 +50,8 @@ export async function agentJwtAuth(req, res, next) {
       const row = rows[0];
       if (
         !row ||
-        Number(row.current_fencing_token) !== Number(claims.fencing_token)
+        Number(row.current_fencing_token) !== Number(claims.fencing_token) ||
+        row.execution_status !== "running"
       ) {
         return res.status(409).json({
           error: "Stale fencing token — this attempt is no longer current",

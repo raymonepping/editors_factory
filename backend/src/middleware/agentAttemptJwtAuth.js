@@ -40,8 +40,7 @@ export async function agentAttemptJwtAuth(req, res, next) {
 
   try {
     const { rows } = await getPool().query(
-      `SELECT n.current_fencing_token, n.status AS node_status,
-              a.execution_status
+      `SELECT n.current_fencing_token
          FROM dag_nodes n
          JOIN dag_node_attempts a ON a.node_id = n.node_id
         WHERE a.attempt_id = $1`,

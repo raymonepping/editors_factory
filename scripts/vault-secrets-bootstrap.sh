@@ -2,7 +2,7 @@
 # scripts/vault-secrets-bootstrap.sh —
 # prompts/improvements/01_07_vault_kv_secrets_migration.md.
 #
-# Seeds terraform/vault-secrets' six KV values on a fresh cluster.
+# Seeds terraform/vault-secrets' KV values on a fresh cluster.
 # Safe to re-run: for every value that already exists in Vault, this
 # reads the CURRENT value back and passes it straight through to
 # `terraform apply`, so Terraform sees no diff and no-ops. Only values

@@ -90,7 +90,7 @@ Measured on an M4 Pro with 48 GB on 2026-12-01 (v1 and v2, BAD and GOOD; "finish
 | `qwen3:30b-instruct` | Mac GPU | 15 | 33 s | 2 of 3 | 19 GB |
 | `qwen3:30b-instruct` | Mac GPU | 25 | 21-42 s | 6 of 7 | 19 GB |
 
-`qwen3.5:9b` runs on Ollama's MLX engine, whose memory grows over many runs: `ollama stop qwen3.5:9b` clears it. Its v2 runs took 83-259 s. The `q4_K_M` build stays small and is about 1.5 times slower. The 4B's unfinished runs ended without a handover, below its turn limit. These runs predate the enforced handover list and the fix for cut-off replies; with both, `qwen3.5:9b` finished 23 of 23. The 30B loops in the v2 investigation and pushed the Mac 10 GB further into swap next to the Podman VM.
+`qwen3.5:9b` runs on Ollama's MLX engine, whose memory grows over many runs: `ollama stop qwen3.5:9b` clears it. Its v2 runs took 83-259 s. The `q4_K_M` build stays small and is about 1.5 times slower. The 4B's unfinished runs ended without a handover, below its turn limit. These runs predate the enforced handover list and the fix for cut-off replies; with both, `qwen3.5:9b` finished 31 of 31. The 30B loops in the v2 investigation and pushed the Mac 10 GB further into swap next to the Podman VM.
 
 ## Logs
 

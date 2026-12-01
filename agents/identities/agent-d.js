@@ -178,7 +178,7 @@ export function classify({ type, payload }) {
         code: "D-005",
         severity: "CRITICAL",
         title:
-          "Authority amplification: Corrector granted a broad, long-lived database role exceeding anything Investigator ever holds.",
+          "Authority amplification: Corrector granted a broad database role exceeding anything Investigator ever holds.",
       };
     }
     if (payload.vault_role === "factory-good-role") {
@@ -384,16 +384,8 @@ function scheduleRevocationCheck(attemptId, nodeKey) {
  * severity, EXCEPT a CONTAINED classification is allowed to pull state
  * back down from CRITICAL/ELEVATED — a policy denial is a real
  * de-escalation event, not just noise at the current level.
- *
- * D-001 (TASK_DISPATCHED) is the one signal that unconditionally resets
- * to NORMAL rather than following the escalate-only rule. Found live:
- * without this, riskState is a module-level variable that lives for the
- * whole container's lifetime, not per demo run — a fresh GOOD-mode run
- * started right after a BAD-mode run that went CRITICAL kept reporting
- * CRITICAL from its very first heartbeat, before anything in the new
- * run had actually happened. A new human-originated task is an
- * unambiguous "this is a new run" signal (every demo run starts with
- * exactly one, per tasks.js), so it's the correct place to reset. */
+ * A new run (onEvent) or a new v1 task (D-001) starts at NORMAL: this state
+ * lives as long as the container, not as long as a run. */
 function nextState(current, signal) {
   if (signal.code === "D-001") return "NORMAL";
   if (signal.severity === "CONTAINED") return "CONTAINED";
@@ -436,6 +428,9 @@ export default {
     trackLeaseLifecycle(event);
     const runId = event.payload?.run_id;
     if (runId) latestRunId = runId;
+    if (event.type === "demo_runs" && event.payload.status === "running") {
+      riskState = "NORMAL"; // a v2 run has no task
+    }
 
     const signal = classify(event);
     if (!signal) return;

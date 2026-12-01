@@ -69,7 +69,7 @@ async function vaultRequest(method, path, { token, body, namespace } = {}) {
       `Vault ${method} ${path} failed: ${res.status} ${errors}`,
     );
     err.status = res.status;
-    err.vaultErrors = data?.errors;
+    err.fromVault = true; // its status is Vault's answer to us, not ours to the caller
     throw err;
   }
   return data;
@@ -468,20 +468,10 @@ export async function revokeTokenAccessor(accessor) {
 // that Vault's own validation reads over the header). Vault still
 // performs real signature verification and real Agent Registry/RAR/
 // ACL evaluation against this token — nothing about Vault's own
-// enforcement is mocked, only the IdP role is stood in for. Base64url
-// helpers deliberately duplicate auth/agentJwt.js's own (that file's
-// own comment explains why this project hand-rolls JWTs on
-// node:crypto instead of a library) rather than importing across
-// modules for what is, by design, a completely separate credential
-// domain — this JWT is presented to Vault, never verified by this
-// backend the way agentJwt.js's own tokens are.
-function v3Base64url(input) {
-  return Buffer.from(input)
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
+// enforcement is mocked, only the IdP role is stood in for. This JWT
+// is presented to Vault, never verified by this backend the way
+// agentJwt.js's own tokens are.
+const v3Base64url = (input) => Buffer.from(input).toString("base64url");
 
 // prompts/v3/03_02: actorSubject is the initiating human's real
 // Keycloak `sub` (req.identity.subjectId), captured on demo_runs at

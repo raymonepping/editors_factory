@@ -3,13 +3,6 @@
 //   - factory-operator (Raymon, Barend) -> Viewer rights + demo controls (start tasks, switch profiles, reset).
 //   - factory-viewer   (Claire)         -> View dashboard state, telemetry, events, authority, findings.
 
-const ROLE_GROUPS = {
-  "factory-operator": "factory-operator",
-  "factory-viewer": "factory-viewer",
-};
-
-export const VALID_ROLES = Object.freeze(Object.values(ROLE_GROUPS));
-
 export function groupsToRole(groups = []) {
   if (groups.includes("factory-operator")) return "factory-operator";
   if (groups.includes("factory-viewer")) return "factory-viewer";

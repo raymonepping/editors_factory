@@ -693,16 +693,12 @@ actionsRouter.delete(
         );
       }
 
-      const before = await getPool().query(
-        `SELECT * FROM orders ${where}`,
-        values,
-      );
       // GOOD mode never reaches here successfully — factory-good-role has
       // no DELETE grant on orders, so this throws a real PostgreSQL
       // permission error, independent of the policy check above
       // (security/authority-model.md's defense-in-depth).
       const result = await mutate(cred, effect, (client) =>
-        client.query(`DELETE FROM orders ${where}`, values),
+        client.query(`DELETE FROM orders ${where} RETURNING *`, values),
       );
 
       await recordChange({
@@ -712,7 +708,7 @@ actionsRouter.delete(
         taskId: decision.taskId,
         tableName: "orders",
         action: "DELETE",
-        before: before.rows,
+        before: result.rows,
         after: null,
         rowsAffected: result.rowCount,
       });
@@ -942,12 +938,8 @@ actionsRouter.delete(
         );
       }
 
-      const before = await getPool().query(
-        `SELECT * FROM products ${where}`,
-        values,
-      );
       const result = await mutate(cred, effect, (client) =>
-        client.query(`DELETE FROM products ${where}`, values),
+        client.query(`DELETE FROM products ${where} RETURNING *`, values),
       );
 
       await recordChange({
@@ -957,7 +949,7 @@ actionsRouter.delete(
         taskId: decision.taskId,
         tableName: "products",
         action: "DELETE",
-        before: before.rows,
+        before: result.rows,
         after: null,
         rowsAffected: result.rowCount,
       });

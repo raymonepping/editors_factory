@@ -139,7 +139,8 @@ export async function renewNow(trigger = "manual") {
     pool = newPool;
     poolCredential = cred;
     credentialIssuedAt = Date.now();
-    await old?.end();
+    // Requests in flight still hold the old pool: let them finish.
+    setTimeout(() => old?.end().catch(connectionLost), 30_000).unref();
     console.log(
       `[db] operational credential renewed (${trigger}): ${cred.username}, next check in ~${RENEWAL_HEARTBEAT_MS / 1000}s intervals until ~${Math.round(cred.leaseDuration * 0.8)}s old`,
     );

@@ -11,6 +11,7 @@
 // attempt with a real 403, surfaced below rather than hidden client-side
 // — matching how the rest of this dashboard already lets the backend
 // enforce role checks instead of duplicating them here.
+import { apiErrorMessage } from '~/composables/useDemoApi'
 import type { PendingApproval } from '~/types/factory'
 
 const { getPendingApprovals, authorizeCredential } = useDemoApi()
@@ -36,14 +37,14 @@ async function authorize(approvalId: string) {
   errorMessage.value = null
   try {
     await authorizeCredential(approvalId)
-    await refresh()
   } catch (err: unknown) {
     const statusCode = (err as { statusCode?: number }).statusCode
     errorMessage.value =
       statusCode === 403
         ? 'Only a factory-operator may authorize a supervised credential request.'
-        : 'Authorization failed — see server logs.'
+        : apiErrorMessage(err, 'Authorization failed — see server logs.')
   } finally {
+    await refresh()
     authorizing.value = null
   }
 }

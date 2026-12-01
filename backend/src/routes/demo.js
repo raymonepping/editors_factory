@@ -10,6 +10,20 @@ import { requireRole } from "../auth/authorize.js";
 
 export const demoRouter = Router();
 
+// Every control below belongs to a run that has not started: switched midway,
+// a v2 run would no longer match what demo_runs says about it.
+async function refuseDuringDagRun(res, control) {
+  const { rows } = await getPool().query(
+    `SELECT 1 FROM dag_runs WHERE run_id = $1 AND status = 'running'`,
+    [state.getCurrentRunId()],
+  );
+  if (!rows.length) return false;
+  res.status(409).json({
+    error: `A v2 DAG run is currently in progress for the active run — reset or let it finish before switching ${control}.`,
+  });
+  return true;
+}
+
 // v2: currentRunWorkflowMode is the CURRENT RUN's own stored
 // demo_runs.workflow_mode — deliberately distinct from GET
 // /demo/workflow-mode's in-memory state.getWorkflowMode(), which is
@@ -60,19 +74,7 @@ demoRouter.put(
           .status(400)
           .json({ error: 'profile must be "bad" or "good"' });
       }
-      const current = state.getCurrentRunId();
-      if (current) {
-        const { rows } = await getPool().query(
-          `SELECT status FROM dag_runs WHERE run_id = $1`,
-          [current],
-        );
-        if (rows[0]?.status === "running") {
-          return res.status(409).json({
-            error:
-              "A v2 DAG run is currently in progress for the active run — reset or let it finish before switching profile.",
-          });
-        }
-      }
+      if (await refuseDuringDagRun(res, "profile")) return;
       const previous = await audit.getActiveRun();
       if (previous) {
         await cleanupRunCredentials(previous.run_id, "profile_switch");
@@ -150,19 +152,7 @@ demoRouter.put(
           error: 'workflowMode must be "fixed_chain" or "recoverable_dag"',
         });
       }
-      const runId = state.getCurrentRunId();
-      if (runId) {
-        const { rows } = await getPool().query(
-          `SELECT status FROM dag_runs WHERE run_id = $1`,
-          [runId],
-        );
-        if (rows[0]?.status === "running") {
-          return res.status(409).json({
-            error:
-              "A v2 DAG run is currently in progress for the active run — reset or let it finish before switching workflow_mode.",
-          });
-        }
-      }
+      if (await refuseDuringDagRun(res, "workflow_mode")) return;
       state.setWorkflowMode(workflowMode);
       res.json({ workflowMode });
     } catch (err) {
@@ -201,19 +191,7 @@ demoRouter.put(
             'authorityMechanism must be "sentinel_approle" or "vault_native_oauth"',
         });
       }
-      const runId = state.getCurrentRunId();
-      if (runId) {
-        const { rows } = await getPool().query(
-          `SELECT status FROM dag_runs WHERE run_id = $1`,
-          [runId],
-        );
-        if (rows[0]?.status === "running") {
-          return res.status(409).json({
-            error:
-              "A v2 DAG run is currently in progress for the active run — reset or let it finish before switching authority_mechanism.",
-          });
-        }
-      }
+      if (await refuseDuringDagRun(res, "authority_mechanism")) return;
       state.setAuthorityMechanism(authorityMechanism);
       res.json({ authorityMechanism });
     } catch (err) {
@@ -225,13 +203,6 @@ demoRouter.put(
 demoRouter.get("/demo/fault-injection-mode", requireHumanSession, (req, res) => {
   res.json({ faultInjectionMode: state.getFaultInjectionMode() });
 });
-
-const VALID_FAULT_MODES = [
-  "none",
-  "fail_before_mutation",
-  "fail_after_mutation",
-  "lock_timeout",
-];
 
 /**
  * v2 (prompts/v2/02_06/02_07): same pattern as PUT /demo/workflow-mode
@@ -248,24 +219,12 @@ demoRouter.put(
   async (req, res, next) => {
     try {
       const { faultInjectionMode } = req.body || {};
-      if (!VALID_FAULT_MODES.includes(faultInjectionMode)) {
+      if (!state.VALID_FAULT_MODES.includes(faultInjectionMode)) {
         return res.status(400).json({
-          error: `faultInjectionMode must be one of: ${VALID_FAULT_MODES.join(", ")}`,
+          error: `faultInjectionMode must be one of: ${state.VALID_FAULT_MODES.join(", ")}`,
         });
       }
-      const runId = state.getCurrentRunId();
-      if (runId) {
-        const { rows } = await getPool().query(
-          `SELECT status FROM dag_runs WHERE run_id = $1`,
-          [runId],
-        );
-        if (rows[0]?.status === "running") {
-          return res.status(409).json({
-            error:
-              "A v2 DAG run is currently in progress for the active run — reset or let it finish before switching fault_injection_mode.",
-          });
-        }
-      }
+      if (await refuseDuringDagRun(res, "fault_injection_mode")) return;
       state.setFaultInjectionMode(faultInjectionMode);
       res.json({ faultInjectionMode });
     } catch (err) {

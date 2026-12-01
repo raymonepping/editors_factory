@@ -49,7 +49,7 @@ export function setWorkflowMode(mode) {
 // consumer lands separately, mirroring how workflow_mode's own column
 // existed in 02_01 before 02_02 built anything that read it.
 let currentFaultInjectionMode = "none";
-const VALID_FAULT_MODES = [
+export const VALID_FAULT_MODES = [
   "none",
   "fail_before_mutation",
   "fail_after_mutation",

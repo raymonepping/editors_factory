@@ -86,6 +86,12 @@ rotate_secret_id() {
 
   # Atomic file replacement — vault-agent reads this on its next login.
   printf '%s' "$SECRET_ID" >"$SECRET_ID_FILE.tmp"
+  # A full disk leaves it empty: keep the old one, here and in Vault.
+  if [ "$(cat "$SECRET_ID_FILE.tmp")" != "$SECRET_ID" ]; then
+    log "ERROR: the new secret-id was not written; keeping the old one."
+    VAULT_TOKEN="$TOKEN" vault token revoke -self >/dev/null 2>&1 || true
+    return 1
+  fi
   mv "$SECRET_ID_FILE.tmp" "$SECRET_ID_FILE"
   chmod 600 "$SECRET_ID_FILE"
 

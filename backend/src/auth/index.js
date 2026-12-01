@@ -214,7 +214,7 @@ export function requireHumanSession(req, res, next) {
   // everywhere (including here) with their short-lived, task-bound JWT
   // (auth/agentJwt.js), never the static per-agent token — that token's
   // only remaining purpose is bootstrapping one at routes/agentToken.js.
-  // Tagged with a role outside VALID_ROLES so it can never satisfy
+  // Tagged with a role no POLICY row knows, so it can never satisfy
   // requireRole on the human-only demo-control routes even if presented
   // there (Wave 7's own agent/human separation rule).
   const authHeader = req.headers.authorization || "";

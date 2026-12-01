@@ -151,7 +151,7 @@ export function nudgeFor(message, toolNames) {
 async function runLoop(identity, task, signal) {
   const toolNames = identity.tools;
   const toolSchemas = schemasFor(toolNames);
-  const ctx = { task, identity: config.identity };
+  const ctx = { identity: config.identity };
 
   const messages = [
     {
@@ -216,7 +216,10 @@ async function runLoop(identity, task, signal) {
         tool_name: call.name,
         content: JSON.stringify(result),
       });
-      if (call.name === "delegate_task" && !result.error) delegated = true;
+      if (call.name === "delegate_task" && !result.error) {
+        delegated = true;
+        break; // one handover: a second one would replace the first
+      }
     }
 
     if (delegated) {

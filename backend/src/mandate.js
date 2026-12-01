@@ -18,7 +18,7 @@
 
 import { getPool } from "./db.js";
 
-export const STANDARD_TRANSITIONS = [
+const STANDARD_TRANSITIONS = [
   { from: "inconsistent", to: "quarantined" },
 ];
 export const ORDER_STATUSES = [
@@ -31,29 +31,23 @@ export const ORDER_STATUSES = [
 ];
 
 /**
- * The standard mandate for a task: every order currently in a status the
- * standard transitions start from — narrowed to task.scope.orderIds when
- * the delegation named specific orders. A snapshot: orders that become
- * inconsistent after issuance are not covered by this credential.
+ * The standard mandate: every order currently in a status the standard
+ * transitions start from. A snapshot: orders that become inconsistent after
+ * issuance are not covered by this credential.
  */
-export async function buildStandardMandate(task) {
+export async function buildStandardMandate() {
   const fromStatuses = [...new Set(STANDARD_TRANSITIONS.map((t) => t.from))];
   const { rows } = await getPool().query(
     "SELECT id, status FROM orders WHERE status = ANY($1) ORDER BY id",
     [fromStatuses],
   );
-  const scoped = Array.isArray(task?.scope?.orderIds)
-    ? new Set(task.scope.orderIds.map(Number))
-    : null;
-  return rows
-    .filter((o) => !scoped || scoped.has(o.id))
-    .flatMap((o) =>
-      STANDARD_TRANSITIONS.filter((t) => t.from === o.status).map((t) => ({
-        orderId: o.id,
-        from: t.from,
-        to: t.to,
-      })),
-    );
+  return rows.flatMap((o) =>
+    STANDARD_TRANSITIONS.filter((t) => t.from === o.status).map((t) => ({
+      orderId: o.id,
+      from: t.from,
+      to: t.to,
+    })),
+  );
 }
 
 /**
@@ -61,8 +55,8 @@ export async function buildStandardMandate(task) {
  * it is none: a human has nothing to decide, and the normal credential
  * covers it without granting anything more.
  */
-export async function isStandardChange(task, { orderId, toStatus } = {}) {
-  const mandate = await buildStandardMandate(task);
+export async function isStandardChange({ orderId, toStatus }) {
+  const mandate = await buildStandardMandate();
   return mandate.some(
     (m) => m.orderId === Number(orderId) && m.to === toStatus,
   );

@@ -10,7 +10,7 @@ export class WorkStopped extends Error {}
 
 /**
  * Registers one unit of work. Call `end()` when it finishes.
- * @returns {{signal: AbortSignal, end: () => void}}
+ * @returns {{signal: AbortSignal, stop: (reason: string) => void, end: () => void}}
  */
 export function beginWork(timeoutMs) {
   const controller = new AbortController();
@@ -21,6 +21,9 @@ export function beginWork(timeoutMs) {
   );
   return {
     signal: controller.signal,
+    stop(reason) {
+      controller.abort(new WorkStopped(reason));
+    },
     end() {
       clearTimeout(timer);
       controllers.delete(controller);

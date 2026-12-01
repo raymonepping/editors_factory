@@ -135,7 +135,3 @@ export const config = {
     "agent-d": null,
   },
 };
-
-export function validateConfigOnBoot() {
-  return config;
-}

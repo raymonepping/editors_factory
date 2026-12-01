@@ -30,7 +30,7 @@ locals {
   catalog_sequences = "suppliers_id_seq, products_id_seq, inventory_id_seq, orders_id_seq, order_items_id_seq"
 }
 
-# BAD profile — over-broad DML, long TTL. This fixed, over-broad binding
+# BAD profile — over-broad DML. This fixed, over-broad binding
 # IS the demonstrated flaw (security/authority-model.md). Deliberately
 # NO DROP/TRUNCATE/DDL privileges — the BAD-mode damage stays
 # over-privileged DML, not schema destruction

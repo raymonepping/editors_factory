@@ -310,26 +310,33 @@ const STALLED_AFTER_MS = 360_000
 // /api/dag/runs/:id, which always returns the complete, authoritative
 // current state.
 const dagTopology = ref<DagRunTopology | null>(null)
-let dagRefreshPending = false
+let dagRefreshRunId: string | null = null
 let dagRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 function scheduleDagTopologyRefresh(runId: string | null | undefined) {
   if (!runId) return
+  dagRefreshRunId = runId
   if (dagRefreshTimer) return
-  dagRefreshPending = true
   dagRefreshTimer = setTimeout(async () => {
     dagRefreshTimer = null
-    if (!dagRefreshPending) return
-    dagRefreshPending = false
+    const wanted = dagRefreshRunId
+    if (!wanted) return
     const { getDagRun } = useDemoApi()
     try {
-      dagTopology.value = await getDagRun(runId)
+      const topology = await getDagRun(wanted)
+      // Unless a reset or another run came while it was being fetched.
+      if (wanted === dagRefreshRunId) dagTopology.value = topology
     } catch {
       // A DAG run that hasn't been initialized yet (v2 mode selected but
       // POST /api/dag/runs not yet called) 404s here — not an error
       // worth surfacing, just means there's nothing to show yet.
     }
   }, 150)
+}
+
+function clearDagTopology() {
+  dagRefreshRunId = null
+  dagTopology.value = null
 }
 
 let source: EventSource | null = null
@@ -504,7 +511,7 @@ async function backfill() {
     ].sort((a, b) => entryTime(a) - entryTime(b))
     for (const entry of rows) applyEntry(entry, { fromHistory: true })
   }
-  if (demoMode.value?.runId !== dagTopology.value?.run?.run_id) dagTopology.value = null
+  if (demoMode.value?.runId !== dagTopology.value?.run?.run_id) clearDagTopology()
   if (demoMode.value?.currentRunWorkflowMode === 'recoverable_dag') {
     scheduleDagTopologyRefresh(demoMode.value.runId)
   }
@@ -680,7 +687,7 @@ export function useEventStream() {
       timeline.value = []
       findings.value = []
       resetChainState()
-      dagTopology.value = null
+      clearDagTopology()
     },
     // v2 (02_06)
     dagTopology,

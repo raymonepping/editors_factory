@@ -107,10 +107,14 @@ export async function evaluateRunnableNodes(runId) {
     );
 
     for (const node of promotable) {
-      await pool.query(
-        `UPDATE dag_nodes SET status = 'runnable', updated_at = now() WHERE node_id = $1`,
+      // Only if it is still waiting: another call may have promoted it, and
+      // an agent may be working on it, since the SELECT.
+      const { rowCount } = await pool.query(
+        `UPDATE dag_nodes SET status = 'runnable', updated_at = now()
+          WHERE node_id = $1 AND status = 'pending'`,
         [node.node_id],
       );
+      if (!rowCount) continue;
       publishEvent("dag_nodes", {
         run_id: runId,
         node_id: node.node_id,
@@ -613,6 +617,23 @@ async function retryNodeInner(runId, nodeKey, operatorId) {
     throw err;
   }
 
+  // Reset to 'pending', not directly to 'runnable': evaluateRunnableNodes
+  // below is what promotes pending -> runnable (re-verifying the
+  // dependency condition) AND executes it immediately if it's
+  // backend-internal — setting 'runnable' directly here would skip that
+  // promotion step and a backend-internal node would never actually run
+  // (found live: notify stuck at "runnable" forever after a retry).
+  const { rowCount } = await pool.query(
+    `UPDATE dag_nodes SET status = 'pending', updated_at = now()
+      WHERE node_id = $1 AND status = $2`,
+    [target.node_id, target.status],
+  );
+  if (!rowCount) {
+    const err = new Error(`Node "${nodeKey}" is already being retried`);
+    err.status = 409;
+    throw err;
+  }
+
   const { rows: downstream } = await pool.query(
     `WITH RECURSIVE reachable AS (
        SELECT to_node_id AS node_id FROM dag_edges WHERE from_node_id = $1
@@ -668,16 +689,6 @@ async function retryNodeInner(runId, nodeKey, operatorId) {
     });
   }
 
-  // Reset to 'pending', not directly to 'runnable': evaluateRunnableNodes
-  // below is what promotes pending -> runnable (re-verifying the
-  // dependency condition) AND executes it immediately if it's
-  // backend-internal — setting 'runnable' directly here would skip that
-  // promotion step and a backend-internal node would never actually run
-  // (found live: notify stuck at "runnable" forever after a retry).
-  await pool.query(
-    `UPDATE dag_nodes SET status = 'pending', updated_at = now() WHERE node_id = $1`,
-    [target.node_id],
-  );
   publishEvent("dag_nodes", {
     run_id: runId,
     node_id: target.node_id,

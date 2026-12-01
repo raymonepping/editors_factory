@@ -20,25 +20,12 @@ import { config } from "../config.js";
 const ISSUER = "factory-api";
 const AUDIENCE = "factory-api";
 
-function base64url(input) {
-  return Buffer.from(input)
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-function base64urlDecode(input) {
-  const padded = input.replace(/-/g, "+").replace(/_/g, "/");
-  const pad =
-    padded.length % 4 === 0 ? "" : "=".repeat(4 - (padded.length % 4));
-  return Buffer.from(padded + pad, "base64");
-}
+const base64url = (input) => Buffer.from(input).toString("base64url");
 
 function sign(data) {
-  return base64url(
-    createHmac("sha256", config.auth.agentJwtSecret).update(data).digest(),
-  );
+  return createHmac("sha256", config.auth.agentJwtSecret)
+    .update(data)
+    .digest("base64url");
 }
 
 /**
@@ -120,7 +107,7 @@ export function verifyAgentToken(token) {
 
   let header;
   try {
-    header = JSON.parse(base64urlDecode(encodedHeader).toString("utf8"));
+    header = JSON.parse(Buffer.from(encodedHeader, "base64url"));
   } catch {
     throw new Error("malformed header");
   }
@@ -140,7 +127,7 @@ export function verifyAgentToken(token) {
 
   let payload;
   try {
-    payload = JSON.parse(base64urlDecode(encodedPayload).toString("utf8"));
+    payload = JSON.parse(Buffer.from(encodedPayload, "base64url"));
   } catch {
     throw new Error("malformed payload");
   }

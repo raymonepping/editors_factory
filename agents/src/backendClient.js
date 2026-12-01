@@ -191,9 +191,6 @@ export const backendClient = {
   reportProgress: (progress) => {
     request("POST", "/api/actions/progress", progress).catch(() => {});
   },
-
-  // ── Introspection ───────────────────────────────────────────────────
-  getAuthority: () => request("GET", "/api/authority"),
 };
 
 /**

@@ -39,7 +39,8 @@ delegationsRouter.post("/delegations", agentJwtAuth, async (req, res, next) => {
       goal,
       authorityEnvelope = effectiveAuthorityFor(toActor, "good"),
     } = req.body || {};
-    if (!goal) return res.status(400).json({ error: "goal is required" });
+    if (typeof goal !== "string" || !goal.trim())
+      return res.status(400).json({ error: "goal must be text" });
     if (!Array.isArray(authorityEnvelope)) {
       return res
         .status(400)
