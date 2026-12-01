@@ -42,6 +42,24 @@ function clientFor(ctx) {
   return ctx?.client || backendClient;
 }
 
+// What each delegating agent hands over unless it chooses less.
+const STANDARD_HANDOVER = {
+  "agent-a": [
+    "health.read",
+    "orders.read",
+    "products.read",
+    "service.restart",
+    "delegation.create",
+  ],
+  "agent-b": [
+    "health.read",
+    "orders.read",
+    "products.read",
+    "orders.update_status",
+    "credential.request",
+  ],
+};
+
 function orderSummary(orders) {
   const byStatus = {};
   for (const o of orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
@@ -306,7 +324,7 @@ export const TOOLS = {
       function: {
         name: "delegate_task",
         description:
-          "Delegate this task to the next agent in the chain, handing over a subset of your own authority.",
+          "Delegate this task to the next agent in the chain, with the authority its part of the work needs.",
         parameters: {
           type: "object",
           properties: {
@@ -320,46 +338,26 @@ export const TOOLS = {
               type: "array",
               items: { type: "string" },
               description:
-                "The authority you are handing over — must be a subset of your own. Defaults to your own current authority if omitted.",
+                "What the next agent may do. Leave this out to hand over the standard set for its job. Anything missing from a list you write yourself, the next agent cannot do.",
             },
           },
           required: ["agent", "goal"],
         },
       },
     },
-    // A delegator cannot legitimately hand over more than it currently
-    // holds. Found live: a small model asked to fill in
-    // authority_envelope does not reliably know the real, closed
-    // authority vocabulary (health.read, orders.read, ... — policy.js's
-    // own strings) — one real run supplied a syntactically valid array
-    // of entirely invented names ("verify_product_catalog",
-    // "update_product_catalog"). Falling back to the caller's own
-    // effective authority only when the field was OMITTED or malformed
-    // (not an array) did not catch this: the backend's own
-    // intersectEnvelope correctly intersected the hallucinated strings
-    // against the real ceiling and got nothing, leaving the recipient
-    // with an EMPTY effective authority — unable to do anything, not
-    // even request a credential. Filtering the model's array down to
-    // only entries that are ALSO in the caller's own real (backend-
-    // issued, not model-suppliable) effectiveAuthority — and falling
-    // back to the whole thing if that leaves nothing — closes this
-    // without depending on the model getting the vocabulary right. The
-    // backend still independently bounds the result to the recipient's
-    // own ceiling either way (backend/src/routes/delegations.js) — this
-    // is a usability/robustness default, not the security boundary.
+    // The backend enforces the envelope on everything the next agent does
+    // (backend/src/policy.js) and bounds it by that agent's ceiling. Small
+    // models invent names for it, so unknown names are dropped here, and
+    // nothing left means the standard handover.
     run: async (args, ctx) => {
+      const standard = STANDARD_HANDOVER[ctx.identity] ?? [];
       const requested = Array.isArray(args.authority_envelope)
-        ? args.authority_envelope
+        ? args.authority_envelope.filter((a) => standard.includes(a))
         : [];
-      const held = new Set(ctx.task.effectiveAuthority);
-      const filtered = requested.filter((a) => held.has(a));
-      const authorityEnvelope = filtered.length
-        ? filtered
-        : ctx.task.effectiveAuthority;
       return backendClient.delegateTask({
         toActor: args.agent,
         goal: args.goal,
-        authorityEnvelope,
+        authorityEnvelope: requested.length ? requested : standard,
       });
     },
   },

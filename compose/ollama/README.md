@@ -42,7 +42,8 @@ Change models by setting one value in `.env`:
 OLLAMA_MODEL=qwen3:4b-instruct
 ```
 
-Running `make ollama-up` again is safe and idempotent.
+Running `make ollama-up` again is safe and idempotent. To run a larger model on the Mac's GPU
+instead of in this container, see `docs/operations.md`.
 
 ## API contract
 

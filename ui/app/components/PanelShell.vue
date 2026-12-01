@@ -14,14 +14,17 @@ const props = withDefaults(
 
 const open = ref(props.defaultOpen)
 
-if (props.collapsible && props.storageKey && import.meta.client) {
+// After mount: the server rendered defaultOpen, and hydration does not patch
+// a mismatch, so reading it earlier left a panel folded but marked open.
+onMounted(() => {
+  if (!props.collapsible || !props.storageKey) return
   try {
     const stored = localStorage.getItem(`factory-panel:${props.storageKey}`)
     if (stored !== null) open.value = stored === '1'
   } catch {
     // Private browsing / storage disabled — fall back to defaultOpen silently.
   }
-}
+})
 
 function toggle() {
   if (!props.collapsible) return

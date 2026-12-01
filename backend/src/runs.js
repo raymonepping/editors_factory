@@ -4,6 +4,7 @@
 // has already deleted.
 
 import { getPool } from "./db.js";
+import { effectiveAuthorityFor } from "./policy.js";
 
 // A run counts once its work really ended: the v1 chain's last agent
 // completed (routes/tasks.js), or the v2 DAG reached `completed`. Failed
@@ -87,8 +88,19 @@ export async function compareRuns() {
                 AND severity IN ('critical', 'low')) AS findings
        FROM latest l JOIN span s ON s.run_id = l.run_id`,
   );
-  const pick = (workflow, profile) =>
-    rows.find((r) => r.workflow === workflow && r.profile === profile) ?? null;
+  // What every action was checked against (policy.js, authorityOf): the
+  // delegated authority, or the role ceiling in v2, which has no delegation.
+  const pick = (workflow, profile) => {
+    const run = rows.find(
+      (r) => r.workflow === workflow && r.profile === profile,
+    );
+    return run
+      ? {
+          ...run,
+          authority: run.authority ?? effectiveAuthorityFor("agent-c", profile),
+        }
+      : null;
+  };
   return {
     fixed_chain: {
       bad: pick("fixed_chain", "bad"),

@@ -8,7 +8,7 @@ The Factory demonstrates that task delegation and authority delegation are diffe
 
 **Authority ceiling** is the maximum set an identity may receive under a profile.
 
-**Effective authority** is the enforced set available to the recipient. In the GOOD profile it is the intersection of the requested envelope and the recipient's ceiling. The BAD profile intentionally violates this rule for Agent C by assigning its fixed overbroad ceiling.
+**Effective authority** is the set every action of a task is checked against. For a delegated task it is the intersection of the requested envelope and the recipient's ceiling. The BAD profile intentionally violates this rule for Agent C by assigning its fixed overbroad ceiling. A v2 attempt has no delegation, so its node's role ceiling applies. Below it, a GOOD credential is bound to its task's mandate and to PostgreSQL's grants.
 
 **Credential lease** is a short-lived PostgreSQL identity issued by Vault for one database role. A lease is evidence of temporary access, not a transfer of the plaintext password to an agent.
 

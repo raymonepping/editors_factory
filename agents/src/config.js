@@ -58,6 +58,7 @@ export const config = {
     model: required("OLLAMA_MODEL"),
     maxTokens: optionalInt("OLLAMA_MAX_TOKENS", 600),
     numThread: optionalInt("OLLAMA_NUM_THREAD", 0), // 0: Ollama decides
+    numCtx: optionalInt("OLLAMA_NUM_CTX", 8192),
   },
 
   maxIterations: optionalInt("AGENT_MAX_ITERATIONS", 15),

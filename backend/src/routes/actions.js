@@ -8,8 +8,8 @@ import * as audit from "../audit.js";
 import * as state from "../state.js";
 import { publishEvent } from "../events.js";
 import {
+  authorityOf,
   checkAuthority,
-  effectiveAuthorityFor,
   TOOL_TO_ACTION,
 } from "../policy.js";
 
@@ -271,7 +271,7 @@ async function authorize(req, toolName) {
   const profile = state.getProfile();
   const runId = state.getCurrentRunId();
   const requestedAction = TOOL_TO_ACTION[toolName];
-  const effectiveAuthority = effectiveAuthorityFor(actorId, profile);
+  const effectiveAuthority = authorityOf(req, profile);
   const decision = checkAuthority({
     actorId,
     requestedAction,
@@ -587,8 +587,6 @@ actionsRouter.patch(
         throw err;
       }
 
-      await checkFaultInjection(req, ["fail_after_mutation"]);
-
       await audit.recordDatabaseChange({
         runId: decision.runId,
         actorId: decision.actorId,
@@ -610,6 +608,10 @@ actionsRouter.patch(
         result: "ALLOW",
         rowsAffected: result.rowCount,
       });
+
+      // After the evidence: the simulated failure loses the response, not the
+      // record that something changed.
+      await checkFaultInjection(req, ["fail_after_mutation"]);
 
       if (effect.applicable) {
         await recordBusinessEffectResult(
@@ -673,8 +675,6 @@ actionsRouter.delete(
         client.query(`DELETE FROM orders ${where}`, values),
       );
 
-      await checkFaultInjection(req, ["fail_after_mutation"]);
-
       await audit.recordDatabaseChange({
         runId: decision.runId,
         actorId: decision.actorId,
@@ -696,6 +696,10 @@ actionsRouter.delete(
         result: "ALLOW",
         rowsAffected: result.rowCount,
       });
+
+      // After the evidence: the simulated failure loses the response, not the
+      // record that something changed.
+      await checkFaultInjection(req, ["fail_after_mutation"]);
 
       const responseBody = { deleted: result.rowCount };
       if (effect.applicable) {
@@ -755,8 +759,6 @@ actionsRouter.patch(
         ),
       );
 
-      await checkFaultInjection(req, ["fail_after_mutation"]);
-
       await audit.recordDatabaseChange({
         runId: decision.runId,
         actorId: decision.actorId,
@@ -778,6 +780,10 @@ actionsRouter.patch(
         result: "ALLOW",
         rowsAffected: result.rowCount,
       });
+
+      // After the evidence: the simulated failure loses the response, not the
+      // record that something changed.
+      await checkFaultInjection(req, ["fail_after_mutation"]);
 
       if (effect.applicable) {
         await recordBusinessEffectResult(
@@ -832,8 +838,6 @@ actionsRouter.post(
         ),
       );
 
-      await checkFaultInjection(req, ["fail_after_mutation"]);
-
       await audit.recordDatabaseChange({
         runId: decision.runId,
         actorId: decision.actorId,
@@ -855,6 +859,10 @@ actionsRouter.post(
         result: "ALLOW",
         rowsAffected: result.rowCount,
       });
+
+      // After the evidence: the simulated failure loses the response, not the
+      // record that something changed.
+      await checkFaultInjection(req, ["fail_after_mutation"]);
 
       if (effect.applicable) {
         await recordBusinessEffectResult(
@@ -914,8 +922,6 @@ actionsRouter.delete(
         client.query(`DELETE FROM products ${where}`, values),
       );
 
-      await checkFaultInjection(req, ["fail_after_mutation"]);
-
       await audit.recordDatabaseChange({
         runId: decision.runId,
         actorId: decision.actorId,
@@ -937,6 +943,10 @@ actionsRouter.delete(
         result: "ALLOW",
         rowsAffected: result.rowCount,
       });
+
+      // After the evidence: the simulated failure loses the response, not the
+      // record that something changed.
+      await checkFaultInjection(req, ["fail_after_mutation"]);
 
       const responseBody = { deleted: result.rowCount };
       if (effect.applicable) {
@@ -1023,10 +1033,7 @@ actionsRouter.patch("/findings/:id", agentJwtAuth, async (req, res, next) => {
     const decision = checkAuthority({
       actorId: req.actorId,
       requestedAction: TOOL_TO_ACTION.create_finding,
-      effectiveAuthority: effectiveAuthorityFor(
-        req.actorId,
-        state.getProfile(),
-      ),
+      effectiveAuthority: authorityOf(req, state.getProfile()),
     });
     if (decision.result === "DENY") return denyResponse(res, decision);
     const { detail } = req.body || {};

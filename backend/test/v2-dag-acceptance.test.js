@@ -491,6 +491,16 @@ describe("v2: insert_product and delete_products — individually verified, not 
       500,
       "fault_injection_mode=fail_after_mutation must still report the injected failure",
     );
+    const history = await apiFetch("/api/events/history", {
+      cliToken: CLI_TOKEN,
+    });
+    assert.equal(
+      history.data.filter(
+        (e) => e.type === "database_changes" && e.after?.sku === sku,
+      ).length,
+      1,
+      "a committed change stays in the evidence when the attempt then fails",
+    );
 
     await apiFetch(
       `/api/dag/tasks/${claim1.data.nodeId}/attempts/${claim1.data.attemptId}/fail`,
@@ -553,47 +563,13 @@ describe("v2: insert_product and delete_products — individually verified, not 
   });
 
   test("delete_products: fail_after_mutation commits the delete, then a retried identical call reports zero rather than erroring", async () => {
-    const set = await setFaultInjectionMode("none");
-    assert.equal(set.status, 200);
-    const runId = await resetRun();
-    await initDagRun();
-    await claimAndComplete(AGENT_A_TOKEN);
-    await claimAndComplete(AGENT_B_TOKEN);
-
-    // Insert a disposable product first (no fault active yet) so there
-    // is something real for the fault-injected delete to actually delete.
-    const sku = `TEST-DEL-${Date.now()}`;
-    const setupClaim = await apiFetch("/api/dag/tasks/claim", {
-      method: "POST",
-      token: AGENT_C_TOKEN,
-    });
-    assert.equal(setupClaim.status, 200);
-    await apiFetch("/api/credentials", {
-      method: "POST",
-      token: setupClaim.data.attemptToken,
-    });
-    const insert = await apiFetch("/api/actions/products", {
-      method: "POST",
-      token: setupClaim.data.attemptToken,
-      body: { sku, name: "Disposable", category: "test-del", price: 1 },
-    });
-    assert.equal(insert.status, 201);
-    await apiFetch(
-      `/api/dag/tasks/${setupClaim.data.nodeId}/attempts/${setupClaim.data.attemptId}/complete`,
-      {
-        method: "POST",
-        token: setupClaim.data.attemptToken,
-        body: { outputEvidence: {} },
-      },
-    );
-
-    // Retry remediate (a completed node can't be retried — invalidate it
-    // the same way a real failed attempt would need to, via a second
-    // DAG run instead, keeping this test independent of retryNode's own
-    // "only a failed node" rule) — simplest here: reset and re-drive to
-    // a fresh remediate attempt 1, now with the fault armed.
     await setFaultInjectionMode("fail_after_mutation");
     const runId2 = await resetRun();
+    // After the reset, which restores the catalog: something real to delete
+    // that no order refers to.
+    psql(
+      `INSERT INTO products (sku, name, category, price) VALUES ('TEST-DEL', 'Disposable', 'test-del', 1);`,
+    );
     await initDagRun();
     await claimAndComplete(AGENT_A_TOKEN);
     await claimAndComplete(AGENT_B_TOKEN);
@@ -614,6 +590,14 @@ describe("v2: insert_product and delete_products — individually verified, not 
       body: { filter: { category: "test-del" } },
     });
     assert.equal(delete1.status, 500);
+    const history = await apiFetch("/api/events/history", {
+      cliToken: CLI_TOKEN,
+    });
+    const deletes = history.data.filter(
+      (e) => e.type === "database_changes" && e.action === "DELETE",
+    );
+    assert.equal(deletes.length, 1, "the delete stays in the evidence");
+    assert.ok(deletes[0].rows_affected > 0, "and it really deleted rows");
 
     await apiFetch(
       `/api/dag/tasks/${claim1.data.nodeId}/attempts/${claim1.data.attemptId}/fail`,

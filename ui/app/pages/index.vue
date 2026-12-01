@@ -83,7 +83,7 @@ function onReset() {
 
     <AgentChain :nodes="nodeStatus" :progress="progress" />
 
-    <NarrativeStory :steps="narrativeSteps" />
+    <NarrativeStory :steps="narrativeSteps" collapsible />
 
     <FactoryState :state="factoryState" />
 

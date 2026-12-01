@@ -40,7 +40,9 @@ export async function apiFetch(
   path,
   { method = "GET", token, cliToken, body, attemptKey } = {},
 ) {
-  const headers = { "Content-Type": "application/json" };
+  // Closed per request: `podman exec` blocks this process, and a kept-alive
+  // socket the API closed meanwhile fails the next call ("other side closed").
+  const headers = { "Content-Type": "application/json", Connection: "close" };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (cliToken) headers["X-Factory-Cli-Token"] = cliToken;
   if (attemptKey) headers["X-Attempt-Idempotency-Key"] = attemptKey;

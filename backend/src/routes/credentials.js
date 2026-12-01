@@ -13,7 +13,7 @@ import { getPool } from "../db.js";
 import { publishEvent } from "../events.js";
 import * as audit from "../audit.js";
 import * as state from "../state.js";
-import { checkAuthority, effectiveAuthorityFor } from "../policy.js";
+import { authorityOf, checkAuthority } from "../policy.js";
 import { startCredentialRenewal } from "../services/revocation.js";
 import { requireHumanSession } from "../auth/index.js";
 import { requireRole } from "../auth/authorize.js";
@@ -211,7 +211,7 @@ credentialsRouter.post("/credentials", agentJwtAuth, async (req, res, next) => {
     const actorId = req.actorId;
     const profile = state.getProfile();
     const runId = state.getCurrentRunId();
-    const effectiveAuthority = effectiveAuthorityFor(actorId, profile);
+    const effectiveAuthority = authorityOf(req, profile);
     const decision = checkAuthority({
       actorId,
       requestedAction: "credential.request",

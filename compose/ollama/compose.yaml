@@ -24,8 +24,8 @@ services:
       OLLAMA_KEEP_ALIVE: "30m"
       OLLAMA_NUM_PARALLEL: "1"
       OLLAMA_FLASH_ATTENTION: "1"
-      # The default 4096 is a hard error, not a truncation: Corrector's tool
-      # schemas plus an order and a product list go past it mid-task.
+      # Agents send their own (OLLAMA_NUM_CTX); this covers an agent image
+      # built before they did. The default 4096 is a hard error mid-task.
       OLLAMA_CONTEXT_LENGTH: "8192"
       # llama-server's prompt cache defaults to 8192 MiB: as much as this
       # container's whole limit, so it grew until the kernel killed the

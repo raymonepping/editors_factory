@@ -11,10 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The evidence, state, authority and demo-setting reads needed no login, any origin was allowed to read them with the user's session, and `/api/health` named the database login and lease. They now need a session or the CLI token, CORS allows only the dashboard, other origins cannot send commands, and health returns only its status.
 - A second, different mutation inside one v2 attempt was answered from the first one's cache: 200, never executed, never authorized, absent from the evidence. The attempt idempotency key now includes the call itself.
+- The delegated authority envelope was recorded but never enforced: every action was checked against the agent's role ceiling only, although the docs said otherwise. It now bounds every action of the delegated task, including delegating onward, and an agent hands over what the next one needs instead of a copy of its own rights.
 
 ### Added
 
-- `OLLAMA_ADDR` in `.env` points the agents at another Ollama, such as a native one on the Mac; `make up` then leaves the container down.
+- `OLLAMA_ADDR` in `.env` points the agents at another Ollama, such as a native one on the Mac; `make up` then leaves the container down, checks that Ollama answers and pulls the model. `docs/operations.md` has the measured models: `qwen3.5:9b` on the GPU finished every run.
 - Compare page (`/compare`, `GET /api/demo/compare`): the latest finished BAD and GOOD run side by side, from recorded evidence. Those runs now survive a reset.
 - Live run state in the dashboard: elapsed time, finished/failed/stalled, and each agent's current step (`agent_progress`). The end of a run is a recorded `task.completed` or `task.failed` event.
 - SSE replay: a client that reconnects with `Last-Event-ID` receives what it missed, so an agent no longer loses its task to a dropped connection.
@@ -28,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Agents ask Ollama for 7 threads (`OLLAMA_NUM_THREAD`): its default of 12 was throttled by the container's 8-CPU limit. Measured 11 tokens/s before, 41-45 after. Ollama's prompt cache is capped at 2 GiB, because its 8 GiB default let the kernel kill the model mid-run.
-- Agents cap a model turn at 600 tokens; Ollama's context is 8192 tokens (a larger prompt is a 400 error, not a truncation).
+- Agents cap a model turn at 600 tokens, turn thinking off, and send their own context (`OLLAMA_NUM_CTX`, 8192 tokens; a larger prompt is a 400 error, not a truncation) and keep-alive, so any Ollama works without settings.
+- "The story" on Overview is folded by default and remembers being unfolded.
 - Agent D records a finding before narrating it, instead of after.
 - Micro-DAG page: Reset on the page, controls folded while a run is active, "Reset and start" when the current run cannot be started, and Retry is no longer a button inside a button. Viewers see disabled controls instead of failing ones.
 - `make identity-up` and `make identity-bootstrap` remove the finished `factory-identity-secrets-init` container after they succeed.
@@ -47,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An agent task that timed out kept running: the loop went on calling the model and its tools, its credential kept being renewed, and it could still delegate. A timeout, turn limit, model error or reset now stops the work and revokes the credential; a crashed agent's credential is revoked at the task deadline.
 - GOOD runs stranded on an approval with nothing to decide: Corrector asked for an "exception" that its standard mandate already allows, and the API routed it to a human. Such a request now gets the normal credential, with no added authority; a real exception still needs a human and no longer blocks the task's own changes.
 - The micro-DAG's `verify` reported success unconditionally, so a run that repaired nothing finished as completed. It now fails while orders are inconsistent, and `remediate` can then be retried on a fresh credential.
+- A v2 run with `fail_after_mutation` left its first change out of the evidence, so a BAD run that deleted every inconsistent order could show no change at all. The change is now recorded before the injected failure.
+- Compare's "Corrector could have" was empty for v2 runs.
+- A panel that is folded by default stayed folded after a reload while its button said it was open.
 - `make status` listed no containers since the move to docker-compose.
 - The browser tab kept the old gold icon: the icon URL is versioned now.
 - A reset from the dashboard or `make demo-v2-*` left the catalog as the previous run had changed it.

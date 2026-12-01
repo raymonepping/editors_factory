@@ -81,7 +81,9 @@ make ollama-logs
 make agents-logs
 ```
 
-The defaults, 15 iterations, 300 seconds per task, 600 output tokens per turn (`OLLAMA_MAX_TOKENS`) and an 8192-token context (`OLLAMA_CONTEXT_LENGTH`), reflect observed behavior of `qwen3:4b-instruct` on CPU. Ollama rejects a prompt larger than the context with a 400 error. Raising the limits can hide a model or prompt problem and make a live demo stall longer. Diagnose the failed tool sequence before changing them.
+The defaults, 15 iterations, 300 seconds per task, 600 output tokens per turn (`OLLAMA_MAX_TOKENS`) and an 8192-token context (`OLLAMA_NUM_CTX`), reflect observed behavior of `qwen3:4b-instruct` on CPU. Ollama rejects a prompt larger than the context with a 400 error. Raising the limits can hide a model or prompt problem and make a live demo stall longer. Diagnose the failed tool sequence before changing them.
+
+On a Mac, check `pmset -g batt` first: at 3% battery with a charger that did not charge it, the same model fell from 37 to 4 tokens per second and every run timed out.
 
 ## Dashboard does not update
 

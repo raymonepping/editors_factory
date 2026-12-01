@@ -23,10 +23,16 @@ export async function chat({ messages, tools, signal, maxTokens }) {
       messages,
       tools,
       stream: false,
-      // A rambling turn used to run for minutes on CPU inference. A cut-off
-      // turn without a tool call goes through the caller's normal nudge.
+      think: false, // a thinking model would spend num_predict before its tool call
+      keep_alive: "30m", // a cold load would stall the next demo run
       options: {
+        // A rambling turn used to run for minutes on CPU inference. A cut-off
+        // turn without a tool call goes through the caller's normal nudge.
         num_predict: maxTokens ?? config.ollama.maxTokens,
+        // Ollama's usual 4096 is a hard error, not a truncation: Corrector's
+        // tool schemas plus an order and a product list go past it mid-task.
+        // Sent here so it holds for any Ollama, however it was started.
+        num_ctx: config.ollama.numCtx,
         ...(config.ollama.numThread
           ? { num_thread: config.ollama.numThread }
           : {}),

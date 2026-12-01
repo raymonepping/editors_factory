@@ -244,7 +244,7 @@ The API and identity secret bootstrap job bridge the control and Vault networks 
 - The dashboard shell and state-changing control routes require a human session. Raymon and Barend are operators; Claire is a viewer.
 - Browser API calls use the Nuxt `/gateway` route so the HTTP-only session cookie remains same-origin.
 - The browser-facing OIDC login and callback also pass through `/gateway`. The Factory API owns PKCE state, callback validation, and the back-channel token exchange with Keycloak.
-- The browser's live SSE connection currently goes directly to `localhost:3001/api/events/stream`. The SSE and historical telemetry routes remain unauthenticated localhost surfaces; the diagram does not present them as session-protected.
+- The browser's live SSE connection goes directly to `localhost:3001/api/events/stream` with its session cookie. The SSE and historical telemetry routes need a human session, the CLI token or, for SSE, an agent token.
 - Vault KV is the source of truth for static secrets. The API reads its secrets directly, third-party identity containers receive files from a one-shot bootstrap job, and Vault-blind agent containers receive only their bootstrap token through the host sync path.
 - BAD and GOOD use the same Agent C code and typed tools. BAD deliberately assigns the unsafe ceiling and broad database role. GOOD intersects the requested envelope with the recipient ceiling and uses the bounded role.
 - Ollama supplies reasoning and Agent D narrative text. Deterministic code controls identity, authorization, credential brokerage, database execution, and finding severity.

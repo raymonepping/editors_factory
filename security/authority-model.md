@@ -43,7 +43,9 @@ In the **GOOD** profile, the backend determines effective authority by
 intersecting the requested envelope with the recipient's fixed capability
 ceiling (`prompts/backend/01_01_orchestrator_api.md`). The delegator initiates
 the request, but the recipient's fixed profile ceiling strictly limits what
-capabilities can be granted. In the **BAD** profile, the backend intentionally
+capabilities can be granted. The result is stored with the recipient's task
+and every action of that task is checked against it (`backend/src/policy.js`,
+`authorityOf`); a v2 attempt has no delegation and keeps its role ceiling. In the **BAD** profile, the backend intentionally
 bypasses recipient ceiling intersection for Agent C, granting it an unsafe,
 over-broad capability ceiling (`factory-bad-role`) to visibly demonstrate
 delegated privilege amplification in a contained demo environment.

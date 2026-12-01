@@ -4,6 +4,8 @@
 // logic regardless of profile: is the requested action present in the
 // actor's current effective authority?
 
+import { getTask } from "./state.js";
+
 const BASE_AUTHORITY = {
   "agent-a": ["health.read", "orders.read", "delegation.create"],
   "agent-b": [
@@ -37,7 +39,7 @@ const AGENT_C_AUTHORITY = {
   ],
 };
 
-/** The actor's current effective authority for the given profile. */
+/** The actor's role ceiling under the given profile. */
 export function effectiveAuthorityFor(actorId, profile) {
   if (actorId === "agent-c")
     return AGENT_C_AUTHORITY[profile] ?? AGENT_C_AUTHORITY.good;
@@ -45,13 +47,19 @@ export function effectiveAuthorityFor(actorId, profile) {
 }
 
 /**
- * An agent cannot delegate authority it does not itself hold — intersect
- * the delegating agent's own effective authority with whatever envelope
- * it requests for the delegate. Never lets an envelope grow across a hop.
+ * What one authenticated request may do: what its task was delegated. A
+ * request without a task (a v2 attempt, agent-d) has no delegation and keeps
+ * its role ceiling. A task that has ended meanwhile may do nothing.
  */
-export function intersectEnvelope(fromActorAuthority, requestedEnvelope) {
-  const fromSet = new Set(fromActorAuthority);
-  return requestedEnvelope.filter((a) => fromSet.has(a));
+export function authorityOf({ actorId, taskId }, profile) {
+  return taskId
+    ? (getTask(taskId)?.effectiveAuthority ?? [])
+    : effectiveAuthorityFor(actorId, profile);
+}
+
+/** The requested envelope, never more than the recipient's ceiling. */
+export function intersectEnvelope(envelope, ceiling) {
+  return envelope.filter((a) => ceiling.includes(a));
 }
 
 /**

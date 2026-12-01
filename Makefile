@@ -149,11 +149,13 @@ agents-secrets-sync: ## Sync .env's agent bearer tokens from Vault KV (agent con
 
 # The container publishes the port a native Ollama listens on, so it must
 # stay down when OLLAMA_ADDR in .env points the agents somewhere else.
-ollama-up: ## Start Ollama and pull the configured model (skipped when OLLAMA_ADDR in .env points elsewhere)
-	@addr=$$(sed -n 's/^OLLAMA_ADDR=//p' .env | tail -1); \
+ollama-up: ## Start Ollama and pull the configured model (no container when OLLAMA_ADDR in .env points elsewhere)
+	@addr=$$(sed -n 's/^OLLAMA_ADDR=//p' .env | tail -1 | tr -d "\"'\r"); \
 	case "$$addr" in \
 	""|*factory-ollama*) ;; \
-	*) echo "OLLAMA_ADDR=$$addr: using that Ollama, factory-ollama not started."; exit 0 ;; \
+	*) echo "OLLAMA_ADDR=$$addr: using that Ollama, factory-ollama stays down."; \
+	   ./scripts/compose.sh ollama down >/dev/null 2>&1; \
+	   OLLAMA_API_URL=$$(echo "$$addr" | sed 's/host\.[a-z]*\.internal/127.0.0.1/') ./scripts/ollama-pull.sh; exit $$? ;; \
 	esac; \
 	./scripts/compose.sh ollama config --quiet && \
 	$(MAKE) --no-print-directory network && \

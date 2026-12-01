@@ -9,8 +9,10 @@ import {
   apiFetch,
   CLI_TOKEN,
   AGENT_A_TOKEN,
+  AGENT_B_TOKEN,
   AGENT_C_TOKEN,
 } from "./helpers/env.js";
+import { cli, jwt } from "./helpers/chain.js";
 
 async function bootstrapFor(actorToken, { goal = "boundary test" } = {}) {
   const created = await apiFetch("/api/agents/agent-a/tasks", {
@@ -85,6 +87,50 @@ describe("delegation and credential boundaries", () => {
       token,
     });
     assert.equal(status, 403);
+  });
+
+  // The envelope is what the next agent may do, not a note about it.
+  const delegate = (token, authorityEnvelope) =>
+    apiFetch("/api/delegations", {
+      method: "POST",
+      token,
+      body: { goal: "envelope test", authorityEnvelope },
+    });
+
+  test("agent-b without delegation.create in its envelope cannot delegate onward", async () => {
+    await delegate(await bootstrapFor(AGENT_A_TOKEN), ["orders.read"]);
+    const b = await jwt(AGENT_B_TOKEN);
+    assert.equal((await apiFetch("/api/actions/orders", { token: b })).status, 200);
+    assert.equal((await apiFetch("/api/actions/health", { token: b })).status, 403);
+    assert.equal((await delegate(b, ["orders.read"])).status, 403);
+  });
+
+  for (const profile of ["good", "bad"]) {
+    test(`${profile}: an envelope without credential.request ${profile === "good" ? "withholds it from" : "does not narrow"} agent-c`, async () => {
+      await cli("/api/demo/mode", { profile }, "PUT");
+      await delegate(await bootstrapFor(AGENT_A_TOKEN), [
+        "orders.read",
+        "delegation.create",
+      ]);
+      assert.equal(
+        (await delegate(await jwt(AGENT_B_TOKEN), ["orders.read"])).status,
+        201,
+      );
+      const { status } = await apiFetch("/api/credentials", {
+        method: "POST",
+        token: await jwt(AGENT_C_TOKEN),
+      });
+      assert.equal(status, profile === "good" ? 403 : 201);
+    });
+  }
+
+  test("an envelope cannot exceed the recipient's ceiling, or be empty after it", async () => {
+    await cli("/api/demo/mode", { profile: "good" }, "PUT");
+    const a = await bootstrapFor(AGENT_A_TOKEN);
+    const over = await delegate(a, ["orders.read", "orders.delete"]);
+    assert.deepEqual(over.data.effectiveAuthority, ["orders.read"]);
+    assert.equal((await delegate(a, ["orders.delete"])).status, 400);
+    assert.equal((await delegate(a, "orders.read")).status, 400);
   });
 
   test("POST /api/credentials with no auth -> 401", async () => {

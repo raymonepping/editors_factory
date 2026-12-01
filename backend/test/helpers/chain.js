@@ -61,7 +61,7 @@ export async function correctorFor(profile) {
         token: a,
         body: {
           goal: "Investigate inconsistent orders",
-          authorityEnvelope: ["orders.read"],
+          authorityEnvelope: ["orders.read", "delegation.create"],
         },
       })
     ).status,

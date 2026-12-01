@@ -56,23 +56,41 @@ Do not use `scripts/verify-stack.sh` as a Factory health check. The repository r
 
 ## Run the model on the Mac
 
-Containers on macOS cannot use the GPU. To use a native Ollama instead of the `factory-ollama` container, stop the container (both use port 11434), then set in `.env`:
+Containers on macOS cannot use the GPU. To use a native Ollama instead of the `factory-ollama` container, set in `.env`:
 
 ```sh
+OLLAMA_MODEL=qwen3.5:9b
 OLLAMA_ADDR=http://host.containers.internal:11434
 OLLAMA_NUM_THREAD=0
+OLLAMA_NUM_CTX=16384
+AGENT_MAX_ITERATIONS=25
 ```
 
-Start the native Ollama with `OLLAMA_CONTEXT_LENGTH=8192`, pull the model, and recreate the agents:
+Both use port 11434, so stop the container before starting the native Ollama, then recreate the agents:
 
 ```sh
 make ollama-down
-OLLAMA_CONTEXT_LENGTH=8192 ollama serve
-ollama pull qwen3:4b-instruct
+brew services start ollama
+make ollama-up
 ./scripts/compose.sh agents up -d --force-recreate
 ```
 
-`make up` leaves the container down while `OLLAMA_ADDR` points elsewhere. Remove both lines and recreate the agents to go back.
+`make ollama-up` and `make up` leave the container down while `OLLAMA_ADDR` points elsewhere; they check that Ollama answers and pull the model when it is missing. The agents send their own context size and keep-alive, so Ollama needs no settings of its own. With 25 turns, prompts reached 8,910 tokens, hence `OLLAMA_NUM_CTX=16384`: llama.cpp refuses a prompt over the limit, MLX does not enforce it.
+
+To go back, restore the previous values, then run `brew services stop ollama`, `make ollama-up` and recreate the agents.
+
+Measured on an M4 Pro with 48 GB on 2026-12-01 (v1 and v2, BAD and GOOD; "finished" means the orders were repaired or removed and the run completed; v2 runs include the injected failure):
+
+| Model | Where | Turns | v1 run | Finished | Loaded |
+|---|---|---|---|---|---|
+| `qwen3:4b-instruct` | container, CPU | 15 | 78-181 s | varies | 4 GB |
+| `qwen3:4b-instruct` | Mac GPU | 15 | 27-39 s | 19 of 23 | 4 GB |
+| `qwen3.5:9b` | Mac GPU | 25 | 51-90 s | 37 of 37 | 10 GB, 22 GB after 12 runs |
+| `qwen3.5:9b-q4_K_M` | Mac GPU | 25 | 81-120 s | 8 of 8 | 5 GB |
+| `qwen3:30b-instruct` | Mac GPU | 15 | 33 s | 2 of 3 | 19 GB |
+| `qwen3:30b-instruct` | Mac GPU | 25 | 21-42 s | 6 of 7 | 19 GB |
+
+`qwen3.5:9b` runs on Ollama's MLX engine, whose memory grows over many runs: `ollama stop qwen3.5:9b` clears it. Its v2 runs took 83-259 s. The `q4_K_M` build stays small and is about 1.5 times slower. The 4B's unfinished runs ended without a handover, below its turn limit. These runs predate the enforced handover list. The 30B loops in the v2 investigation and pushed the Mac 10 GB further into swap next to the Podman VM.
 
 ## Logs
 

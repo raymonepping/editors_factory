@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { NarrativeStep } from '~/composables/useEventStream'
 
-const props = defineProps<{ steps: NarrativeStep[] }>()
+const props = defineProps<{ steps: NarrativeStep[]; collapsible?: boolean }>()
 
 // Prompt 01.02 Phase 3 (input/Codex_Feedback.md): the single most
 // important panel in the dashboard — "the heart of the entire demo."
@@ -18,7 +18,7 @@ const TONE_COLOR: Record<NarrativeStep['tone'], string> = {
 </script>
 
 <template>
-  <PanelShell title="The story" class="story-panel" :alarm="steps.some((s) => s.tone === 'critical')">
+  <PanelShell title="The story" class="story-panel" :collapsible="collapsible" :default-open="false" storage-key="story" :alarm="steps.some((s) => s.tone === 'critical')">
     <template #badge>
       <span v-if="steps.length" class="state-pill tone-neutral">{{ steps.length }} steps</span>
     </template>
