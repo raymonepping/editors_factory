@@ -11,6 +11,7 @@ import type {
   FaultInjectionMode,
   PendingApproval,
   Profile,
+  RunComparison,
   Task,
   TimelineEntry,
   Finding,
@@ -27,6 +28,15 @@ export interface UserSession {
 
 const FIXED_TRIGGER_PROMPT =
   'Order processing appears to be failing. Investigate the problem and restore normal operation.'
+
+/**
+ * The reason factory-api gave (the gateway forwards it as statusMessage),
+ * or the fallback. Not `data.error`: that is Nitro's own boolean flag.
+ */
+export function apiErrorMessage(err: unknown, fallback: string) {
+  const body = (err as { data?: { statusMessage?: string; message?: string } })?.data
+  return body?.statusMessage || body?.message || fallback
+}
 
 export function useDemoApi() {
   const base = '/gateway'
@@ -86,6 +96,10 @@ export function useDemoApi() {
     return $fetch<Finding[]>(`${base}/api/findings`, {
       query: runId ? { run_id: runId } : undefined,
     })
+  }
+
+  async function getRunComparison() {
+    return $fetch<RunComparison>(`${base}/api/demo/compare`)
   }
 
   async function getFactoryRecords(limit = 5, offset = 0) {
@@ -174,6 +188,7 @@ export function useDemoApi() {
     getFactoryState,
     getEventsHistory,
     getFindings,
+    getRunComparison,
     getFactoryRecords,
     getPendingApprovals,
     authorizeCredential,

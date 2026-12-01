@@ -1,9 +1,5 @@
 import { Router } from "express";
-import {
-  getPoolCredentialInfo,
-  renewNow,
-  verifyCredentialFresh,
-} from "../db.js";
+import { renewNow, verifyCredentialFresh } from "../db.js";
 import { vaultHealthCheck } from "../vault.js";
 
 export const healthRouter = Router();
@@ -16,9 +12,11 @@ healthRouter.get("/health", async (req, res) => {
     // getPool().query() — the pool can report success on an already-open
     // connection even after the credential backing it has been revoked.
     await verifyCredentialFresh();
-    db = { ok: true, credential: getPoolCredentialInfo() };
+    db = { ok: true };
   } catch (err) {
-    db = { ok: false, error: err.message };
+    // Logged, not returned: this route needs no login, and the message names
+    // the database login that failed.
+    console.error("[health] database check failed:", err.message);
     // Self-healing, not just self-reporting (docs/troubleshooting.md's
     // previously unestablished "backend database authentication failed
     // twice after a long run" defect — `podman restart factory-api` was
@@ -30,7 +28,9 @@ healthRouter.get("/health", async (req, res) => {
     renewNow("health-check-recovery").catch(() => {});
   }
   const status = vault.ok && db.ok ? 200 : 503;
-  res
-    .status(status)
-    .json({ status: status === 200 ? "ok" : "degraded", vault, db });
+  res.status(status).json({
+    status: status === 200 ? "ok" : "degraded",
+    vault: { ok: vault.ok },
+    db,
+  });
 });

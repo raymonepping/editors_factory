@@ -178,7 +178,7 @@ export function requireHumanSession(req, res, next) {
   }
 
   // Allow open paths
-  const openPaths = [/^\/api\/health/, /^\/api\/v1\/auth\//, /^\/api\/events/];
+  const openPaths = [/^\/api\/health/, /^\/api\/v1\/auth\//];
   if (openPaths.some((r) => r.test(req.path))) return next();
 
   // The documented CLI workflow (make demo-bad/demo-good/reset — see

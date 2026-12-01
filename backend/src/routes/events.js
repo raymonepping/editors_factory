@@ -1,9 +1,19 @@
 import { Router } from "express";
-import { addClient, removeClient } from "../events.js";
+import { addClient, eventsSince, removeClient } from "../events.js";
 import { getPool } from "../db.js";
 import * as state from "../state.js";
+import { agentAuth } from "../middleware/agentAuth.js";
+import { requireHumanSession } from "../auth/index.js";
 
 export const eventsRouter = Router();
+
+// Agents subscribe before they have a task, so before they have a JWT: the
+// static per-agent token, as for claiming a DAG node. Everyone else is human.
+function streamAuth(req, res, next) {
+  return req.get("authorization")
+    ? agentAuth(req, res, next)
+    : requireHumanSession(req, res, next);
+}
 
 function streamHandler(req, res) {
   res.writeHead(200, {
@@ -12,29 +22,27 @@ function streamHandler(req, res) {
     Connection: "keep-alive",
   });
   res.write(": connected\n\n");
+  eventsSince(req.get("last-event-id")).forEach((frame) => res.write(frame));
   addClient(res);
   req.on("close", () => removeClient(res));
 }
 
 // Both paths supported per prompts/backend/01_01_orchestrator_api.md.
-eventsRouter.get("/events", streamHandler);
-eventsRouter.get("/events/stream", streamHandler);
+eventsRouter.get("/events", streamAuth, streamHandler);
+eventsRouter.get("/events/stream", streamAuth, streamHandler);
 
 // Historical (non-SSE) reads — added live executing
 // prompts/agents/05_01_agent_d_detection.md: SSE only ever delivers
 // events from the moment a client connects, so there was no way to ask
 // "show me what already happened for this run" (needed by 05_01's own
 // validation, and by the future frontend dashboard reloading mid-demo).
-// Both are public/unauthenticated, matching the existing SSE
-// endpoints above — this is demo evidence/telemetry for human and
-// dashboard consumption, not an agent tool call gated by agentAuth
-// (backend/src/routes/actions.js's own pattern is for the latter).
+// Human-boundary reads: any signed-in role, or the CLI token.
 // Unions every evidence table into one timeline, each row tagged with a
 // `type` matching the live SSE channel name it would have arrived on
 // (src/events.js's own publishEvent(type, ...) calls) — so the frontend's
 // timeline can render page-load backfill and live SSE rows through the
 // exact same code path, not two different shapes.
-eventsRouter.get("/events/history", async (req, res, next) => {
+eventsRouter.get("/events/history", requireHumanSession, async (req, res, next) => {
   try {
     const runId = req.query.run_id || state.getCurrentRunId();
     if (!runId) return res.json([]);
@@ -83,7 +91,7 @@ eventsRouter.get("/events/history", async (req, res, next) => {
   }
 });
 
-eventsRouter.get("/findings", async (req, res, next) => {
+eventsRouter.get("/findings", requireHumanSession, async (req, res, next) => {
   try {
     const runId = req.query.run_id || state.getCurrentRunId();
     if (!runId) return res.json([]);

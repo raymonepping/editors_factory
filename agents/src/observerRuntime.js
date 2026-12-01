@@ -111,6 +111,7 @@ export async function correlate({ systemPrompt, signalSummary }) {
       { role: "user", content: signalSummary },
     ],
     tools: [],
+    maxTokens: 80, // one short sentence; the model is shared with the chain
   });
   return result.content;
 }

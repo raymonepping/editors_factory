@@ -25,7 +25,11 @@
 // GET /api/findings — prompts/api/API_CONTRACTS.md's own "Historical
 // evidence reads" section, added alongside this prompt).
 
-import { recordFinding, correlate } from "../src/observerRuntime.js";
+import {
+  backendClient,
+  recordFinding,
+  correlate,
+} from "../src/observerRuntime.js";
 
 const SEVERITY_RANK = { NORMAL: 0, ELEVATED: 1, CONTAINED: 1, CRITICAL: 2 };
 
@@ -417,6 +421,8 @@ async function narrate(signal, payload) {
   }
 }
 
+let narrations = Promise.resolve();
+
 export default {
   role: "Continuous Detection / Live Witness",
 
@@ -424,16 +430,11 @@ export default {
   // observerRuntime.js's startObserverRuntime doesn't offer a tool
   // schema to the model at all for the observer path.
   //
-  // Deliberately awaited end-to-end (classify -> narrate -> record),
-  // not fire-and-forget. Found live: letting each event's Tier-2
-  // narration race independently scrambled finding order — Ollama
-  // serves one inference at a time (OLLAMA_NUM_PARALLEL=1), so whichever
-  // narration call happened to clear that queue first got its finding
-  // recorded first, regardless of which event actually happened first.
-  // That directly breaks the "detection precedes damage" chronological
-  // claim this whole agent exists to make. backendClient.js's
-  // subscribeEvents awaits this return value, so returning it here is
-  // what makes Agent D process one signal fully before the next.
+  // Awaited through classify -> record, so findings keep the order their
+  // events happened in (backendClient.js's subscribeEvents awaits this).
+  // Narration follows on its own queue: it used to sit between the two and
+  // held a CRITICAL finding back for as long as the shared model was busy
+  // with the very agent the finding was about.
   async onEvent(event) {
     trackLeaseLifecycle(event);
 
@@ -448,9 +449,8 @@ export default {
       `[agent-d] ${signal.code} ${signal.severity} (state ${previousState} -> ${riskState}): ${signal.title}`,
     );
 
-    const detail = transitioned ? await narrate(signal, event.payload) : null;
     const source = sourceEvent(event);
-    await recordFinding({
+    const finding = await recordFinding({
       severity:
         signal.severity === "CRITICAL"
           ? "critical"
@@ -458,10 +458,23 @@ export default {
             ? "low"
             : "medium",
       title: `${signal.code}: ${signal.title}`,
-      detail,
+      detail: null,
       correlatesWithEventId: source.id,
       correlatesWithEventType: source.type,
     });
+
+    // Not awaited: the finding is already recorded, in order. Narrations
+    // still run one at a time.
+    if (transitioned && finding?.finding_id) {
+      narrations = narrations.then(async () => {
+        const detail = await narrate(signal, event.payload);
+        if (detail) {
+          await backendClient.narrateFinding(finding.finding_id, detail);
+        }
+      }).catch((err) => {
+        console.error("[agent-d] narration not stored:", err.message);
+      });
+    }
   },
 
   // Background health-check cadence (prompts/agents/05_01's own "15-20s"

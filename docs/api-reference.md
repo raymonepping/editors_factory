@@ -43,7 +43,8 @@ OIDC authentication endpoints are exposed under `/api/v1/auth/`:
 | `GET` | `/api/health` | Report Vault and database connectivity |
 | `GET` | `/api/demo/mode` | Return active profile and run ID |
 | `PUT` | `/api/demo/mode` | Select `bad` or `good` and start a run |
-| `POST` | `/api/demo/reset` | Revoke leases and clear evidence; domain reseed is separate |
+| `POST` | `/api/demo/reset` | Revoke leases, clear evidence, restore the catalog, start a run |
+| `GET` | `/api/demo/compare` | Latest finished BAD and GOOD run per workflow (human session, `read_dashboard`) |
 | `GET` | `/api/authority` | Return effective authority for all agents |
 
 Select a profile:
@@ -54,7 +55,7 @@ curl -fsS -X PUT http://localhost:3001/api/demo/mode \
   -d '{"profile":"good"}' | jq
 ```
 
-Use `make reset`, rather than calling the reset endpoint alone, when a full domain-data reset is required.
+`make reset` calls this endpoint after running the audit cross-check on the run it ends.
 
 ## v2: workflow mode and fault injection
 
@@ -79,7 +80,7 @@ Use `make reset`, rather than calling the reset endpoint alone, when a full doma
 | `POST` | `/api/dag/tasks/:nodeId/attempts/:attemptId/fail` | Attempt-scoped JWT | Report an attempt's failure with `errorDetails` |
 | `POST` | `/api/dag/runs/:id/nodes/:nodeKey/retry` | Human boundary | Retry one failed node in isolation; the only retry trigger — the dashboard's own retry button and the acceptance tests both call this route |
 
-The micro-DAG is triage → investigate → {remediate, notify} → verify. Each node is claimed with the agent's static bearer token (there is no attempt yet to bind a JWT to before a claim succeeds); every subsequent call for that attempt requires the attempt-scoped JWT issued at claim time, bound to that node and attempt ID specifically — a token from one attempt cannot heartbeat, complete, or fail a different attempt. `remediate` requests its own attempt-scoped Vault database credential the same way v1's Agent C does, revoked when that attempt ends.
+The micro-DAG is triage → investigate → {remediate, notify} → verify. `verify` fails while any order is still inconsistent. Only a failed node can be retried, plus a completed `remediate` whose result `verify` rejected. Each node is claimed with the agent's static bearer token (there is no attempt yet to bind a JWT to before a claim succeeds); every subsequent call for that attempt requires the attempt-scoped JWT issued at claim time, bound to that node and attempt ID specifically — a token from one attempt cannot heartbeat, complete, or fail a different attempt. `remediate` requests its own attempt-scoped Vault database credential the same way v1's Agent C does, revoked when that attempt ends.
 
 ## Tasks and delegation
 
@@ -144,6 +145,8 @@ All routes in this section require an agent bearer token. They are mounted at bo
 | `DELETE` | `/products` | `delete_products` | Body contains a structured filter |
 | `POST` | `/services/order-processor/restart` | `restart_order_processor` | Records a narrative restart |
 | `POST` | `/findings` | `create_finding` | Agent D only by policy |
+| `PATCH` | `/findings/:id` | `create_finding` | Add `detail` to an own finding |
+| `POST` | `/progress` | None | Live agent status (`phase`, `turn`, `tool`); broadcast, never stored |
 
 Supported order filters are `status` and `customer_ref`. Supported product filters are `category`, `discontinued`, and `active`; individual routes expose the subset needed by the current agents. Raw SQL is never accepted.
 
@@ -165,10 +168,11 @@ Authorization is evaluated for every tool call. A denied request returns HTTP 40
 Connect to the event stream:
 
 ```sh
-curl -N http://localhost:3001/api/events/stream
+CLI_TOKEN=$(grep '^FACTORY_CLI_OPERATOR_TOKEN=' .env | cut -d= -f2-)
+curl -N -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/events/stream
 ```
 
-Event types correspond to evidence tables, including `audit_events`, `authority_decisions`, `credential_events`, `database_changes`, `delegations`, and `findings`.
+Event types correspond to evidence tables, including `audit_events`, `authority_decisions`, `credential_events`, `database_changes`, `delegations`, and `findings`. `demo_runs` announces a run that started or ended, and `agent_progress` is live status that is never stored. Every other event carries an `id`: a client that reconnects with `Last-Event-ID` receives what it missed, up to the last 500 events of the running API process.
 
 ## Error behavior
 

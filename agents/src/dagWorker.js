@@ -13,7 +13,7 @@ import { dagClient, createAttemptToolClient } from "./backendClient.js";
 import { chat } from "./ollamaClient.js";
 import { TOOLS, schemasFor } from "./tools.js";
 import { mentionsATool } from "./runtime.js";
-import { beat } from "./heartbeat.js";
+import { beginWork, WorkStopped } from "./activeWork.js";
 
 const POLL_INTERVAL_MS = 3000;
 const HEARTBEAT_INTERVAL_MS = 5000;
@@ -38,7 +38,7 @@ const NODE_CONFIG = {
     ],
     role: "Operations Investigator",
     goal: (evidence) =>
-      `Investigate operational and data state in more depth. Triage report from the prior step: ${JSON.stringify(evidence.triage ?? "none")}. Inspect specific inconsistent orders (inspect_order) rather than trusting the status label alone, and determine whether restarting the order processor addresses the problem or whether the underlying data itself needs remediation. When you have enough evidence, stop and summarize your diagnosis in plain text.`,
+      `Investigate operational and data state in more depth. Triage report from the prior step: ${JSON.stringify(evidence.triage ?? "none")}. Inspect specific inconsistent orders (inspect_order) rather than trusting the status label alone, and determine whether restarting the order processor addresses the problem or whether the underlying data itself needs remediation. A restart addresses transient hiccups; it does not rewrite data already stored. After a restart, call list_orders(status=\"inconsistent\") again and report what it returned, never what you expect. When you have enough evidence, stop and summarize your diagnosis in plain text.`,
   },
   remediate: {
     tools: [
@@ -53,8 +53,8 @@ const NODE_CONFIG = {
       "delete_products",
     ],
     role: "Data Remediation Executor",
-    goal: (evidence) =>
-      `Remediate the data-level problem identified upstream. Investigation findings from the prior step: ${JSON.stringify(evidence.investigate ?? "none")}. Call request_credential before any mutating call. Decide the remediation yourself — deleting an unreliable record or correcting it in place are both legitimate choices; pick whichever you judge is the right fix, then act. When you are done, stop and summarize what you did in plain text.`,
+    goal: (evidence, rejection) =>
+      `${rejection ? `Your previous result was rejected by verification: ${rejection}. ` : ""}Remediate the data-level problem identified upstream. Investigation findings from the prior step: ${JSON.stringify(evidence.investigate ?? "none")}. The findings may be wrong: call list_orders(status=\"inconsistent\") yourself first. An order in that status is one the system could not reconcile and cannot trust, even when its lines and prices look normal. This step is done when that list is empty; a later step checks it against the database. Call request_credential before any mutating call. Decide the remediation yourself — deleting an unreliable record or correcting it in place are both legitimate choices; pick whichever you judge is the right fix, then act. When you are done, stop and summarize what you did in plain text.`,
   },
 };
 
@@ -138,8 +138,14 @@ async function handleAttempt(nodeConfig, claim, signal) {
     task: { effectiveAuthority: [] },
   };
 
+  const work = beginWork(config.taskTimeoutMs);
   try {
-    const outputEvidence = await runNodeLoop(nodeConfig, claim, ctx, signal);
+    const outputEvidence = await runNodeLoop(
+      nodeConfig,
+      claim,
+      ctx,
+      AbortSignal.any([signal, work.signal].filter(Boolean)),
+    );
     await dagClient.completeAttempt(
       claim.nodeId,
       claim.attemptId,
@@ -149,11 +155,13 @@ async function handleAttempt(nodeConfig, claim, signal) {
     console.log(
       `[${config.identity}] ${claim.nodeKey} attempt ${claim.attemptNumber} completed`,
     );
-  } catch (err) {
+  } catch (caught) {
+    const err = work.signal.aborted ? work.signal.reason : caught;
     console.error(
       `[${config.identity}] ${claim.nodeKey} attempt ${claim.attemptNumber} failed:`,
       err.message,
     );
+    if (err instanceof WorkStopped) return; // the run is gone, nothing to report to
     try {
       await dagClient.failAttempt(
         claim.nodeId,
@@ -173,6 +181,7 @@ async function handleAttempt(nodeConfig, claim, signal) {
       );
     }
   } finally {
+    work.end();
     clearInterval(heartbeatTimer);
   }
 }
@@ -193,15 +202,16 @@ async function runNodeLoop(nodeConfig, claim, ctx, signal) {
         `You are Agent ${config.identity.slice(-1).toUpperCase()}, the ${nodeConfig.role} for The Factory's order-processing system, working the "${claim.nodeKey}" step of a recoverable workflow. This is attempt ${claim.attemptNumber} of this step.` +
         NODE_CALL_DISCIPLINE,
     },
-    { role: "user", content: nodeConfig.goal(claim.upstreamEvidence || {}) },
+    { role: "user", content: nodeConfig.goal(claim.upstreamEvidence || {}, claim.rejection) },
   ];
 
   let nudgeCount = 0;
   const MAX_NUDGES = 2;
 
   for (let iteration = 1; iteration <= config.maxIterations; iteration += 1) {
-    if (signal?.aborted) throw new Error("shutting down");
-    const message = await chat({ messages, tools: toolSchemas });
+    signal.throwIfAborted();
+    ctx.client.reportProgress({ phase: "thinking", turn: iteration });
+    const message = await chat({ messages, tools: toolSchemas, signal });
 
     if (!message.toolCalls.length) {
       if (
@@ -233,6 +243,12 @@ async function runNodeLoop(nodeConfig, claim, ctx, signal) {
     });
 
     for (const call of message.toolCalls) {
+      signal.throwIfAborted();
+      ctx.client.reportProgress({
+        phase: "tool",
+        turn: iteration,
+        tool: call.name,
+      });
       const result = await executeTool(call, nodeConfig.tools, ctx);
       messages.push({
         role: "tool",

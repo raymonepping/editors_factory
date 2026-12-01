@@ -13,15 +13,24 @@ import { config } from "./config.js";
  * shows on screen (prompts/frontend/01_01_factory_dashboard_ui.md reads
  * audit_events via SSE, not raw model output).
  */
-export async function chat({ messages, tools }) {
+export async function chat({ messages, tools, signal, maxTokens }) {
   const res = await fetch(`${config.ollama.addr}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal,
     body: JSON.stringify({
       model: config.ollama.model,
       messages,
       tools,
       stream: false,
+      // A rambling turn used to run for minutes on CPU inference. A cut-off
+      // turn without a tool call goes through the caller's normal nudge.
+      options: {
+        num_predict: maxTokens ?? config.ollama.maxTokens,
+        ...(config.ollama.numThread
+          ? { num_thread: config.ollama.numThread }
+          : {}),
+      },
     }),
   });
   if (!res.ok) {

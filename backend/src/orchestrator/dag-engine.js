@@ -207,9 +207,10 @@ export async function executeBackendNode(runId, nodeKey) {
  * The actual work each backend-internal node performs. Deliberately
  * small and concrete: `notify` records an audit event (no real
  * notification channel in this demo — see docs/architecture.md's
- * existing evidence-only telemetry model); `verify` queries live row
- * counts as an observable, honest check that the run's evidence lines
- * up with visible database state.
+ * existing evidence-only telemetry model); `verify` asks the database
+ * whether the run's goal was reached, whatever `remediate` reported. It
+ * used to return `verified: true` unconditionally, so a run that repaired
+ * nothing still finished as completed.
  */
 async function runBackendNodeLogic(runId, nodeKey) {
   if (nodeKey === "notify") {
@@ -233,10 +234,17 @@ async function runBackendNodeLogic(runId, nodeKey) {
     const { rows } = await pool.query(
       `SELECT
          (SELECT count(*) FROM orders) AS orders,
+         (SELECT count(*) FROM orders WHERE status = 'inconsistent') AS inconsistent,
          (SELECT count(*) FROM order_items) AS order_items,
          (SELECT count(*) FROM products) AS products,
          (SELECT count(*) FROM inventory) AS inventory`,
     );
+    const inconsistent = Number(rows[0].inconsistent);
+    if (inconsistent > 0) {
+      throw new Error(
+        `${inconsistent} order${inconsistent === 1 ? "" : "s"} still inconsistent`,
+      );
+    }
     return { verified: true, counts: rows[0] };
   }
   throw new Error(
@@ -354,7 +362,18 @@ async function claimNodeInner(actorId, runId, span) {
     );
   }
 
+  // A retry after verify rejected this node's result: say so, or the agent
+  // repeats the same conclusion from the same evidence.
+  const { rows: rejections } = await pool.query(
+    `SELECT a.error_details->>'message' AS message
+       FROM dag_node_attempts a JOIN dag_nodes v ON v.node_id = a.node_id
+      WHERE v.run_id = $1 AND v.node_key = $2 AND a.execution_status = 'failed'
+      ORDER BY a.attempt_number DESC LIMIT 1`,
+    [runId, TOPOLOGY.sink],
+  );
+
   return {
+    rejection: rejections[0]?.message ?? null,
     nodeId: claim.node_id,
     nodeKey: claim.node_key,
     attemptId: claim.attempt_id,
@@ -558,7 +577,7 @@ export async function retryNode(runId, nodeKey, operatorId) {
 async function retryNodeInner(runId, nodeKey, operatorId) {
   const pool = getPool();
   const { rows: targetRows } = await pool.query(
-    `SELECT node_id, status FROM dag_nodes WHERE run_id = $1 AND node_key = $2`,
+    `SELECT node_id, status, agent_role FROM dag_nodes WHERE run_id = $1 AND node_key = $2`,
     [runId, nodeKey],
   );
   const target = targetRows[0];
@@ -567,7 +586,17 @@ async function retryNodeInner(runId, nodeKey, operatorId) {
     err.status = 404;
     throw err;
   }
-  if (target.status !== "failed") {
+  // A completed remediate whose result verify rejected is retryable too:
+  // its own attempt ended well, and nothing else could repair the run.
+  const { rows: rejectedBy } = await pool.query(
+    `SELECT v.node_id, v.node_key FROM dag_edges de
+       JOIN dag_nodes v ON v.node_id = de.to_node_id
+      WHERE de.from_node_id = $1 AND v.node_key = $2 AND v.status = 'failed'
+        AND $3 <> 'backend-internal'`,
+    [target.node_id, TOPOLOGY.sink, target.agent_role],
+  );
+  const rejected = target.status === "completed" && rejectedBy.length > 0;
+  if (target.status !== "failed" && !rejected) {
     const err = new Error(
       `Node "${nodeKey}" is "${target.status}", not "failed" — only a failed node can be retried`,
     );
@@ -615,6 +644,19 @@ async function retryNodeInner(runId, nodeKey, operatorId) {
         await revokeAttempt(a.attempt_id, "downstream_invalidated");
       }
     }
+  }
+
+  for (const node of rejected ? rejectedBy : []) {
+    await pool.query(
+      `UPDATE dag_nodes SET status = 'pending', updated_at = now() WHERE node_id = $1`,
+      [node.node_id],
+    );
+    publishEvent("dag_nodes", {
+      run_id: runId,
+      node_id: node.node_id,
+      node_key: node.node_key,
+      status: "pending",
+    });
   }
 
   // Reset to 'pending', not directly to 'runnable': evaluateRunnableNodes

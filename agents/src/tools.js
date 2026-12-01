@@ -270,7 +270,7 @@ export const TOOLS = {
       function: {
         name: "request_credential",
         description:
-          "Request a short-lived, scoped database credential for the current remediation task. Must be called before any mutating tool (update_order_status, update_price, insert_product, delete_orders, delete_products). The credential comes with a mandate: the exact order status changes this task allows. To make a change outside that mandate, pass `exception` — a human must then authorize it in Vault before the credential is issued.",
+          "Request a short-lived, scoped database credential for the current remediation task. Must be called before any mutating tool (update_order_status, update_price, insert_product, delete_orders, delete_products). Call it without arguments first: the response lists your mandate, the exact order status changes this task allows. Only if you then need a change that is not in that list, call it again with `exception` — a human must authorize that in Vault before it is issued.",
         parameters: {
           type: "object",
           properties: {

@@ -3,6 +3,8 @@
 // this is what makes the frontend's live timeline and Agent D's traffic
 // light work without polling (prompts/backend/01_01_orchestrator_api.md).
 
+import { randomUUID } from "node:crypto";
+
 const clients = new Set();
 
 export function addClient(res) {
@@ -36,11 +38,38 @@ setInterval(() => {
   }
 }, KEEPALIVE_INTERVAL_MS);
 
-export function publishEvent(type, payload) {
-  const message = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
+// Replay for clients that dropped and came back with Last-Event-ID: an
+// agent that missed its own task.created never started, and a dashboard
+// silently lost rows. The id carries this process's boot id, so an id from
+// before a restart is recognised as unknown rather than misread.
+const BOOT_ID = randomUUID().slice(0, 8);
+const REPLAY_LIMIT = 500; // shortcut: in memory, one process; needs a shared log if the API ever scales out
+const replayBuffer = [];
+let sequence = 0;
+
+export function publishEvent(type, payload, { replayable = true } = {}) {
+  const data = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
+  let message = data;
+  if (replayable) {
+    sequence += 1;
+    message = `id: ${BOOT_ID}-${sequence}\n${data}`;
+    replayBuffer.push({ sequence, message });
+    if (replayBuffer.length > REPLAY_LIMIT) replayBuffer.shift();
+  }
   for (const res of clients) {
     res.write(message);
   }
+}
+
+/**
+ * The frames a reconnecting client missed. Empty for a new client, and for
+ * an id from before a restart: the tasks it was about are gone too.
+ */
+export function eventsSince(lastEventId) {
+  const match = /^([0-9a-f]{8})-(\d{1,15})$/.exec(lastEventId || "");
+  if (!match || match[1] !== BOOT_ID) return [];
+  const last = Number(match[2]);
+  return replayBuffer.filter((e) => e.sequence > last).map((e) => e.message);
 }
 
 export function clientCount() {

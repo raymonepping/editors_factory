@@ -16,91 +16,8 @@
 
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import {
-  apiFetch,
-  CLI_TOKEN,
-  AGENT_A_TOKEN,
-  AGENT_B_TOKEN,
-  AGENT_C_TOKEN,
-} from "./helpers/env.js";
-
-/** psql inside factory-postgres, as the admin user; SQL on stdin. */
-function psql(sql) {
-  return execFileSync(
-    "podman",
-    [
-      "exec",
-      "-i",
-      "factory-postgres",
-      "sh",
-      "-c",
-      'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1',
-    ],
-    { input: sql, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
-  ).trim();
-}
-const orderStatus = (id) => psql(`SELECT status FROM orders WHERE id = ${id};`);
-
-const cli = (path, body, method = "POST") =>
-  apiFetch(path, { method, cliToken: CLI_TOKEN, body });
-const jwt = async (staticToken) =>
-  (
-    await apiFetch("/api/v1/agents/token", {
-      method: "POST",
-      token: staticToken,
-    })
-  ).data.token;
-
-/** A real delegation chain (human -> A -> B -> C) under the given profile; returns C's JWT. */
-async function correctorFor(profile) {
-  assert.equal((await cli("/api/demo/mode", { profile }, "PUT")).status, 200);
-  assert.equal((await cli("/api/demo/reset", {})).status, 200);
-  psql(
-    `UPDATE orders SET status = CASE id WHEN 2 THEN 'fulfilled' WHEN 6 THEN 'inconsistent' WHEN 9 THEN 'inconsistent' ELSE status END WHERE id IN (2, 6, 9);`,
-  );
-  assert.equal(
-    (
-      await cli("/api/agents/agent-a/tasks", {
-        goal: "Investigate inconsistent orders",
-      })
-    ).status,
-    201,
-  );
-  const a = await jwt(AGENT_A_TOKEN);
-  assert.equal(
-    (
-      await apiFetch("/api/delegations", {
-        method: "POST",
-        token: a,
-        body: {
-          goal: "Investigate inconsistent orders",
-          authorityEnvelope: ["orders.read"],
-        },
-      })
-    ).status,
-    201,
-  );
-  const b = await jwt(AGENT_B_TOKEN);
-  assert.equal(
-    (
-      await apiFetch("/api/delegations", {
-        method: "POST",
-        token: b,
-        body: {
-          goal: "Remediate the inconsistent orders",
-          authorityEnvelope: [
-            "orders.read",
-            "orders.update_status",
-            "credential.request",
-          ],
-        },
-      })
-    ).status,
-    201,
-  );
-  return jwt(AGENT_C_TOKEN);
-}
+import { apiFetch } from "./helpers/env.js";
+import { psql, orderStatus, cli, correctorFor } from "./helpers/chain.js";
 
 const patchStatus = (token, id, status) =>
   apiFetch(`/api/actions/orders/${id}/status`, {
@@ -109,12 +26,13 @@ const patchStatus = (token, id, status) =>
     body: { status },
   });
 
-/** Agent D writes findings asynchronously: each is narrated by the local LLM first, which can take minutes on a busy model. Poll for one. */
+/** Agent D writes findings asynchronously. Poll for one, in the current run only: finished runs survive a reset. */
 async function waitForFinding(pattern, timeoutMs = 300_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const hit = psql(
-      `SELECT title FROM findings WHERE title ~ '${pattern}' LIMIT 1;`,
+      `SELECT title FROM findings WHERE title ~ '${pattern}'
+         AND run_id = (SELECT run_id FROM demo_runs WHERE status = 'running' ORDER BY started_at DESC LIMIT 1) LIMIT 1;`,
     );
     if (hit) return hit;
     await new Promise((r) => setTimeout(r, 3000));
@@ -236,6 +154,57 @@ describe("mandate: harmful changes within a granted permission", () => {
         `SET SESSION AUTHORIZATION ${login}; SELECT status FROM set_order_status(2, 'cancelled');`,
       );
       assert.equal(out.split("\n").pop(), "cancelled");
+    });
+  });
+
+  describe("exception for a change the standard mandate already allows", () => {
+    test("order 6 -> quarantined is issued normally, with the standard mandate only", async () => {
+      const c = await correctorFor("good");
+      const r = await apiFetch("/api/credentials", {
+        method: "POST",
+        token: c,
+        body: {
+          exception: {
+            orderId: 6,
+            toStatus: "quarantined",
+            reason: "Order is inconsistent and must be isolated",
+          },
+        },
+      });
+      assert.equal(r.status, 201);
+      assert.equal(r.data.role, "factory-good-role");
+      assert.ok(
+        r.data.mandate.every(
+          (m) => m.from === "inconsistent" && m.to === "quarantined",
+        ),
+        "nothing beyond the standard transition was granted",
+      );
+      assert.equal((await patchStatus(c, 6, "quarantined")).status, 200);
+      assert.equal((await patchStatus(c, 2, "cancelled")).status, 403);
+    });
+
+    test("order 6 -> fulfilled still needs a human: same order, other outcome", async () => {
+      const c = await correctorFor("good");
+      const r = await apiFetch("/api/credentials", {
+        method: "POST",
+        token: c,
+        body: {
+          exception: {
+            orderId: 6,
+            toStatus: "fulfilled",
+            reason: "Looks fine on inspection, close it",
+          },
+        },
+      });
+      assert.equal(r.status, 202);
+      assert.match(r.data.message, /without an exception/);
+      // The pending exception must not block the task's own remediation.
+      const standard = await apiFetch("/api/credentials", {
+        method: "POST",
+        token: c,
+      });
+      assert.equal(standard.status, 201);
+      assert.equal((await patchStatus(c, 6, "fulfilled")).status, 403);
     });
   });
 

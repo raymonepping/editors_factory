@@ -61,6 +61,10 @@ export const config = {
     ),
   },
 
+  // The agents' own task timeout (compose/agents/compose.yaml), used as
+  // the latest moment a task's credential may still be renewed.
+  agentTaskTimeoutMs: Number(optional("AGENT_TASK_TIMEOUT_MS", "300000")),
+
   oidc: {
     enabled: authEnabled,
     issuer: optional(

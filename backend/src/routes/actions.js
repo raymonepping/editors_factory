@@ -6,6 +6,7 @@ import { cleanupTaskCredentials } from "../services/revocation.js";
 import { checkMandate, describeMandate } from "../mandate.js";
 import * as audit from "../audit.js";
 import * as state from "../state.js";
+import { publishEvent } from "../events.js";
 import {
   checkAuthority,
   effectiveAuthorityFor,
@@ -28,8 +29,19 @@ export const actionsRouter = Router();
 const attemptCallCache = new Map();
 
 function attemptIdempotency(req, res, next) {
-  const key = req.get("x-attempt-idempotency-key");
-  if (!key) return next();
+  const attemptKey = req.get("x-attempt-idempotency-key");
+  if (!attemptKey) return next();
+  // The header is the same on every call of an attempt, so the call itself
+  // has to be part of the key. Without it the second, different mutation of
+  // an attempt was answered from the first one's cache: 200, never executed,
+  // never authorized, not in the evidence.
+  const key = JSON.stringify([
+    req.attemptId ?? req.actorId,
+    attemptKey,
+    req.method,
+    req.originalUrl,
+    req.body ?? null,
+  ]);
   const cached = attemptCallCache.get(key);
   if (cached) return res.status(cached.status).json(cached.body);
   const originalJson = res.json.bind(res);
@@ -1002,6 +1014,59 @@ actionsRouter.post("/findings", agentJwtAuth, async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+// Agent D records a finding first and narrates it afterwards, so a slow
+// model never delays the detection itself.
+actionsRouter.patch("/findings/:id", agentJwtAuth, async (req, res, next) => {
+  try {
+    const decision = checkAuthority({
+      actorId: req.actorId,
+      requestedAction: TOOL_TO_ACTION.create_finding,
+      effectiveAuthority: effectiveAuthorityFor(
+        req.actorId,
+        state.getProfile(),
+      ),
+    });
+    if (decision.result === "DENY") return denyResponse(res, decision);
+    const { detail } = req.body || {};
+    if (typeof detail !== "string" || !detail.trim()) {
+      return res.status(400).json({ error: "detail is required" });
+    }
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) {
+      return res.status(404).json({ error: "not found" });
+    }
+    const finding = await audit.setFindingDetail(
+      req.params.id,
+      req.actorId,
+      detail.slice(0, 2000),
+    );
+    if (!finding) return res.status(404).json({ error: "not found" });
+    res.json(finding);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Live-only: what an agent is doing between two evidence events. Never
+// stored, and grants nothing.
+const PROGRESS_PHASES = new Set(["thinking", "tool"]);
+actionsRouter.post("/progress", agentJwtAuth, (req, res) => {
+  const { phase, turn, tool } = req.body || {};
+  if (
+    !PROGRESS_PHASES.has(phase) ||
+    !Number.isInteger(turn) ||
+    turn < 1 ||
+    (tool !== undefined && !/^[a-z_]{1,40}$/.test(tool))
+  ) {
+    return res.status(400).json({ error: "invalid progress" });
+  }
+  publishEvent(
+    "agent_progress",
+    { run_id: req.runId, actor_id: req.actorId, phase, turn, tool },
+    { replayable: false },
+  );
+  res.status(204).end();
 });
 
 // /tools/* alias — mounted a second time at that prefix in index.js.

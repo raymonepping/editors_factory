@@ -2,6 +2,8 @@ import { Router } from "express";
 import { getPool } from "../db.js";
 import { cleanupRunCredentials } from "../services/revocation.js";
 import * as audit from "../audit.js";
+import { publishEvent } from "../events.js";
+import { DELETE_STALE_EVIDENCE_SQL, compareRuns } from "../runs.js";
 import * as state from "../state.js";
 import { requireHumanSession } from "../auth/index.js";
 import { requireRole } from "../auth/authorize.js";
@@ -22,7 +24,7 @@ export const demoRouter = Router();
 // it. Exposing both values here lets the frontend detect the mismatch
 // proactively, before the click, instead of only explaining it well
 // after the fact.
-demoRouter.get("/demo/mode", async (req, res, next) => {
+demoRouter.get("/demo/mode", requireHumanSession, async (req, res, next) => {
   try {
     const runId = state.getCurrentRunId();
     let currentRunWorkflowMode = null;
@@ -37,6 +39,9 @@ demoRouter.get("/demo/mode", async (req, res, next) => {
       profile: state.getProfile(),
       runId,
       currentRunWorkflowMode,
+      // The Podman VM's clock can drift from the browser's; elapsed times
+      // are measured against this one.
+      serverTime: Date.now(),
     });
   } catch (err) {
     next(err);
@@ -74,6 +79,7 @@ demoRouter.put(
       state.clearTasks();
       state.clearActiveAgentCCredential();
       state.clearPendingApprovals();
+      publishEvent("demo_runs", { run_id: runId, status: "running" });
 
       // Same field GET /demo/mode exposes — this run just captured
       // workflowModeAtStart, so no extra query needed to report it.
@@ -88,7 +94,20 @@ demoRouter.put(
   },
 );
 
-demoRouter.get("/demo/workflow-mode", (req, res) => {
+demoRouter.get(
+  "/demo/compare",
+  requireHumanSession,
+  requireRole("read_dashboard"),
+  async (req, res, next) => {
+    try {
+      res.json(await compareRuns());
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+demoRouter.get("/demo/workflow-mode", requireHumanSession, (req, res) => {
   res.json({ workflowMode: state.getWorkflowMode() });
 });
 
@@ -139,7 +158,7 @@ demoRouter.put(
   },
 );
 
-demoRouter.get("/demo/authority-mechanism", (req, res) => {
+demoRouter.get("/demo/authority-mechanism", requireHumanSession, (req, res) => {
   res.json({ authorityMechanism: state.getAuthorityMechanism() });
 });
 
@@ -190,7 +209,7 @@ demoRouter.put(
   },
 );
 
-demoRouter.get("/demo/fault-injection-mode", (req, res) => {
+demoRouter.get("/demo/fault-injection-mode", requireHumanSession, (req, res) => {
   res.json({ faultInjectionMode: state.getFaultInjectionMode() });
 });
 
@@ -303,10 +322,11 @@ demoRouter.post(
              IN EXCLUSIVE MODE`,
         );
         await client.query(
-          `DELETE FROM findings; DELETE FROM database_changes; DELETE FROM credential_events;
-           DELETE FROM authority_decisions; DELETE FROM audit_events; DELETE FROM delegations;
-           DELETE FROM demo_runs; DELETE FROM credential_mandates;`,
+          `${DELETE_STALE_EVIDENCE_SQL}; DELETE FROM credential_mandates;`,
         );
+        // Same transaction as the evidence, so a reset never leaves the
+        // new run facing the previous run's catalog.
+        await client.query("SELECT factory_reset_catalog()");
         await client.query("COMMIT");
       } catch (err) {
         await client.query("ROLLBACK");
@@ -327,13 +347,14 @@ demoRouter.post(
         req.identity?.subjectId ?? null,
       );
       state.setCurrentRunId(newRunId);
+      publishEvent("demo_runs", { run_id: newRunId, status: "running" });
 
       res.json({
         reset: true,
         revokedLeases: revoked,
         runId: newRunId,
         profile: state.getProfile(),
-        note: "Evidence tables and Vault leases reset. Product/order data reset separately via `make infra-seed` (see Makefile's `reset` target) — factory-backend-role is intentionally not privileged to touch it.",
+        note: "Vault leases revoked, catalog restored, evidence cleared except the latest finished BAD and GOOD run of each workflow (the Compare page).",
       });
     } catch (err) {
       next(err);

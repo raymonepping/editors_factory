@@ -43,15 +43,36 @@ All published ports bind to localhost.
 ## Health checks
 
 ```sh
+CLI_TOKEN=$(grep '^FACTORY_CLI_OPERATOR_TOKEN=' .env | cut -d= -f2-)
 make vault-status
 curl -fsS http://localhost:3001/api/health | jq
-curl -fsS http://localhost:3001/api/factory-state | jq
+curl -fsS -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/factory-state | jq
 curl -fsS http://localhost:11434/api/tags | jq
 ```
 
 The API health response checks its Vault connection and its Vault-issued backend database credential. A 503 response is actionable even if the API container itself is running.
 
 Do not use `scripts/verify-stack.sh` as a Factory health check. The repository retains it as arcanium reference code, and the script identifies itself as not adapted.
+
+## Run the model on the Mac
+
+Containers on macOS cannot use the GPU. To use a native Ollama instead of the `factory-ollama` container, stop the container (both use port 11434), then set in `.env`:
+
+```sh
+OLLAMA_ADDR=http://host.containers.internal:11434
+OLLAMA_NUM_THREAD=0
+```
+
+Start the native Ollama with `OLLAMA_CONTEXT_LENGTH=8192`, pull the model, and recreate the agents:
+
+```sh
+make ollama-down
+OLLAMA_CONTEXT_LENGTH=8192 ollama serve
+ollama pull qwen3:4b-instruct
+./scripts/compose.sh agents up -d --force-recreate
+```
+
+`make up` leaves the container down while `OLLAMA_ADDR` points elsewhere. Remove both lines and recreate the agents to go back.
 
 ## Logs
 
@@ -118,7 +139,7 @@ make infra-migrate
 make infra-seed
 ```
 
-`make infra-seed` replaces the domain dataset with the known demonstration baseline. It is a data-changing operation.
+`make infra-seed` replaces the domain dataset with the known demonstration baseline by calling `factory_reset_catalog()`, which holds the seed data (migration 014). It is a data-changing operation.
 
 Reapply Vault database configuration after changing database roles or grants:
 

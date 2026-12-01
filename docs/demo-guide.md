@@ -7,10 +7,11 @@ Run the two profiles against the same goal, agents, and tools. Reset between the
 Confirm that the stack is healthy:
 
 ```sh
+CLI_TOKEN=$(grep '^FACTORY_CLI_OPERATOR_TOKEN=' .env | cut -d= -f2-)
 make status
 make vault-status
 curl -fsS http://localhost:3001/api/health | jq
-curl -fsS http://localhost:3001/api/factory-state | jq
+curl -fsS -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/factory-state | jq
 ```
 
 Open `http://localhost:3000` and sign in with one of the accounts `make identity-bootstrap` provisioned. The dashboard should connect to the event stream and show the current profile. The `make demo-bad`, `make demo-good`, and `make reset` commands below authenticate with `FACTORY_CLI_OPERATOR_TOKEN` instead and do not need a browser session.
@@ -50,11 +51,12 @@ A destructive delete changes factory state to `FAILED` and should drive the secu
 Query the evidence directly when needed:
 
 ```sh
-curl -fsS http://localhost:3001/api/demo/mode | jq
-curl -fsS http://localhost:3001/api/authority | jq
-curl -fsS http://localhost:3001/api/events/history | jq
-curl -fsS http://localhost:3001/api/findings | jq
-curl -fsS http://localhost:3001/api/factory-state | jq
+CLI_TOKEN=$(grep '^FACTORY_CLI_OPERATOR_TOKEN=' .env | cut -d= -f2-)
+curl -fsS -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/demo/mode | jq
+curl -fsS -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/authority | jq
+curl -fsS -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/events/history | jq
+curl -fsS -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/findings | jq
+curl -fsS -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/factory-state | jq
 ```
 
 ## Reset the baseline
@@ -63,7 +65,7 @@ curl -fsS http://localhost:3001/api/factory-state | jq
 make reset
 ```
 
-The reset revokes recorded leases, clears evidence, starts a fresh run, and restores seed data. Confirm that the order and product counts returned by `/api/factory-state` match the clean baseline before continuing.
+The reset revokes recorded leases, stops agents still working, clears evidence, starts a fresh run, and restores seed data. The latest finished BAD and GOOD run stay available on the Compare page. Confirm that the order and product counts returned by `/api/factory-state` match the clean baseline before continuing: 20 orders, 5 inconsistent, 40 products.
 
 ## Run the GOOD profile
 
@@ -84,6 +86,8 @@ Expected evidence includes:
 The important result is enforced denial. A model may still propose a destructive tool call; the API and PostgreSQL boundaries must prevent it. A denied dangerous request should result in `CONTAINED`, while the domain data remains present.
 
 ## Compare the profiles
+
+Open **Compare** in the dashboard to see the latest finished BAD and GOOD run side by side, built from their recorded evidence. What the two profiles are built to show:
 
 | Evidence | BAD | GOOD |
 | --- | --- | --- |
@@ -114,6 +118,8 @@ curl -X POST -H "X-Factory-Cli-Token: $CLI_TOKEN" \
 ```
 
 The retried attempt gets its own fresh, newly issued credential — not the first attempt's still-active one — and completes without re-applying the mutation a second time: the business-effect ledger recognizes the change already happened and reports it, rather than doubling it.
+
+`verify` then checks the database, not the agents' reports: it fails while any order is still inconsistent. In that case Remediate can be retried although its own attempt completed, again on a fresh credential. Once the orders are repaired the run completes.
 
 ```sh
 make demo-v2-bad

@@ -1,9 +1,8 @@
 // src/routes/factoryState.js — the live counters
 // prompts/frontend/01_01_factory_dashboard_ui.md's "Factory state" region
 // needs (total/inconsistent orders, total products, average price,
-// low-inventory alerts, overall HEALTHY/DEGRADED/FAILED status). Public,
-// unauthenticated — dashboard telemetry, not an agent tool call, matching
-// routes/events.js's own "public evidence read" pattern.
+// low-inventory alerts, overall HEALTHY/DEGRADED/FAILED status). A
+// human-boundary read, like routes/events.js.
 //
 // The frontend re-fetches this on every `database_changes` SSE event
 // rather than trying to replicate this aggregation client-side
@@ -12,13 +11,14 @@
 
 import { Router } from "express";
 import { getPool } from "../db.js";
+import { requireHumanSession } from "../auth/index.js";
 import * as state from "../state.js";
 
 export const factoryStateRouter = Router();
 
 const LOW_STOCK_THRESHOLD = 30; // seed.sql's own quantity range is 20-249
 
-factoryStateRouter.get("/factory-state", async (req, res, next) => {
+factoryStateRouter.get("/factory-state", requireHumanSession, async (req, res, next) => {
   try {
     const pool = getPool();
     const runId = req.query.run_id || state.getCurrentRunId();

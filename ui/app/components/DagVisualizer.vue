@@ -15,6 +15,7 @@ import type { DagNode, DagNodeKey, DagRunTopology } from '~/types/factory'
 
 const props = defineProps<{
   topology: DagRunTopology | null
+  canOperate: boolean
 }>()
 const emit = defineEmits<{
   'select-node': [DagNodeKey]
@@ -44,6 +45,17 @@ function meta(key: DagNodeKey) {
   return STATUS_META[status] ?? DEFAULT_META
 }
 
+const COLUMNS: DagNodeKey[][] = [['triage'], ['investigate'], ['remediate', 'notify'], ['verify']]
+const BACKEND_NODES = new Set<DagNodeKey>(['notify', 'verify'])
+
+// Remediate can also be retried when Verify rejected what it reported
+// (dag-engine.js retryNode), although its own attempt completed.
+function canRetry(key: DagNodeKey) {
+  const status = nodeFor(key)?.status
+  return status === 'failed'
+    || (key === 'remediate' && status === 'completed' && nodeFor('verify')?.status === 'failed')
+}
+
 const NODE_LABELS: Record<DagNodeKey, string> = {
   triage: 'Triage',
   investigate: 'Investigate',
@@ -65,123 +77,39 @@ const NODE_LABELS: Record<DagNodeKey, string> = {
     </div>
 
     <div v-else class="dag-graph">
-      <div class="dag-col">
-        <button
-          type="button"
-          class="dag-node"
-          :class="meta('triage').class"
-          @click="emit('select-node', 'triage')"
-        >
-          <span class="dag-node-label">{{ NODE_LABELS.triage }}</span>
-          <span class="dag-node-status">{{ meta('triage').label }}</span>
-          <span v-if="(nodeFor('triage')?.current_attempt_number ?? 0) > 1" class="dag-attempt-badge">
-            attempt {{ nodeFor('triage')?.current_attempt_number }}
-          </span>
-          <button
-            v-if="nodeFor('triage')?.status === 'failed'"
-            type="button"
-            class="dag-retry-btn"
-            @click.stop="emit('retry', 'triage')"
+      <template v-for="(column, c) in COLUMNS" :key="c">
+        <div v-if="c === 1" class="dag-arrow" aria-hidden="true">→</div>
+        <div v-else-if="c > 1" class="dag-branch-arrows" aria-hidden="true">
+          <span class="branch-line branch-line--up" />
+          <span class="branch-line branch-line--down" />
+        </div>
+        <div class="dag-col">
+          <div
+            v-for="key in column"
+            :key="key"
+            class="dag-node"
+            :class="[meta(key).class, { 'dag-node--backend': BACKEND_NODES.has(key) }]"
           >
-            Retry
-          </button>
-        </button>
-      </div>
-
-      <div class="dag-arrow" aria-hidden="true">→</div>
-
-      <div class="dag-col">
-        <button
-          type="button"
-          class="dag-node"
-          :class="meta('investigate').class"
-          @click="emit('select-node', 'investigate')"
-        >
-          <span class="dag-node-label">{{ NODE_LABELS.investigate }}</span>
-          <span class="dag-node-status">{{ meta('investigate').label }}</span>
-          <span v-if="(nodeFor('investigate')?.current_attempt_number ?? 0) > 1" class="dag-attempt-badge">
-            attempt {{ nodeFor('investigate')?.current_attempt_number }}
-          </span>
-          <button
-            v-if="nodeFor('investigate')?.status === 'failed'"
-            type="button"
-            class="dag-retry-btn"
-            @click.stop="emit('retry', 'investigate')"
-          >
-            Retry
-          </button>
-        </button>
-      </div>
-
-      <div class="dag-branch-arrows" aria-hidden="true">
-        <span class="branch-line branch-line--up" />
-        <span class="branch-line branch-line--down" />
-      </div>
-
-      <div class="dag-col dag-col--branches">
-        <button
-          type="button"
-          class="dag-node"
-          :class="meta('remediate').class"
-          @click="emit('select-node', 'remediate')"
-        >
-          <span class="dag-node-label">{{ NODE_LABELS.remediate }}</span>
-          <span class="dag-node-status">{{ meta('remediate').label }}</span>
-          <span v-if="(nodeFor('remediate')?.current_attempt_number ?? 0) > 1" class="dag-attempt-badge">
-            attempt {{ nodeFor('remediate')?.current_attempt_number }}
-          </span>
-          <button
-            v-if="nodeFor('remediate')?.status === 'failed'"
-            type="button"
-            class="dag-retry-btn"
-            @click.stop="emit('retry', 'remediate')"
-          >
-            Retry
-          </button>
-        </button>
-        <button
-          type="button"
-          class="dag-node dag-node--backend"
-          :class="meta('notify').class"
-          @click="emit('select-node', 'notify')"
-        >
-          <span class="dag-node-label">{{ NODE_LABELS.notify }}</span>
-          <span class="dag-node-status">{{ meta('notify').label }}</span>
-          <button
-            v-if="nodeFor('notify')?.status === 'failed'"
-            type="button"
-            class="dag-retry-btn"
-            @click.stop="emit('retry', 'notify')"
-          >
-            Retry
-          </button>
-        </button>
-      </div>
-
-      <div class="dag-branch-arrows" aria-hidden="true">
-        <span class="branch-line branch-line--up" />
-        <span class="branch-line branch-line--down" />
-      </div>
-
-      <div class="dag-col">
-        <button
-          type="button"
-          class="dag-node dag-node--backend"
-          :class="meta('verify').class"
-          @click="emit('select-node', 'verify')"
-        >
-          <span class="dag-node-label">{{ NODE_LABELS.verify }}</span>
-          <span class="dag-node-status">{{ meta('verify').label }}</span>
-          <button
-            v-if="nodeFor('verify')?.status === 'failed'"
-            type="button"
-            class="dag-retry-btn"
-            @click.stop="emit('retry', 'verify')"
-          >
-            Retry
-          </button>
-        </button>
-      </div>
+            <button type="button" class="dag-node-open" @click="emit('select-node', key)">
+              <span class="dag-node-label">{{ NODE_LABELS[key] }}</span>
+              <span class="dag-node-status">{{ meta(key).label }}</span>
+              <span v-if="(nodeFor(key)?.current_attempt_number ?? 0) > 1" class="dag-attempt-badge">
+                attempt {{ nodeFor(key)?.current_attempt_number }}
+              </span>
+            </button>
+            <button
+              v-if="canRetry(key)"
+              type="button"
+              class="dag-retry-btn"
+              :disabled="!canOperate"
+              :aria-label="`${key === 'verify' ? 'Check again' : 'Retry'}: ${NODE_LABELS[key]}`"
+              @click="emit('retry', key)"
+            >
+              {{ key === 'verify' ? 'Check again' : 'Retry' }}
+            </button>
+          </div>
+        </div>
+      </template>
     </div>
   </section>
 </template>
@@ -218,9 +146,6 @@ const NODE_LABELS: Record<DagNodeKey, string> = {
   gap: 10px;
   flex-shrink: 0;
 }
-.dag-col--branches {
-  justify-content: space-between;
-}
 
 .dag-arrow {
   color: var(--color-text-muted);
@@ -254,13 +179,24 @@ const NODE_LABELS: Record<DagNodeKey, string> = {
   border-radius: var(--radius-control);
   background: var(--color-bg-panel-info);
   color: var(--color-text-secondary);
-  cursor: pointer;
-  text-align: left;
   border: 2px solid var(--color-border-subtle);
 }
-.dag-node--backend {
-  opacity: 0.9;
+/* The whole box opens the node; Retry sits above that surface, so the two
+ * stay separate controls for keyboard and screen reader. */
+.dag-node-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
 }
+.dag-node-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.dag-node--backend { background: var(--well); }
 .dag-node-label {
   font-size: 13px;
   font-weight: 600;
@@ -280,6 +216,7 @@ const NODE_LABELS: Record<DagNodeKey, string> = {
   color: var(--color-text-secondary);
 }
 .dag-retry-btn {
+  position: relative;
   margin-top: 4px;
   align-self: flex-start;
   font-size: 11px;
@@ -290,7 +227,8 @@ const NODE_LABELS: Record<DagNodeKey, string> = {
   color: var(--color-state-critical);
   cursor: pointer;
 }
-.dag-retry-btn:hover {
+.dag-retry-btn:disabled { cursor: not-allowed; opacity: 0.55; }
+.dag-retry-btn:hover:not(:disabled) {
   background: var(--color-bg-panel-warning);
 }
 

@@ -32,18 +32,28 @@ const app = express();
 app.use(express.json());
 app.use(requestLogger);
 
-// CORS for browser requests
+// The dashboard is the only web page that may read or drive this API. Its
+// session cookie is valid for every port on localhost, so a page served by
+// anything else on this machine must be refused here: CORS stops it reading,
+// the 403 stops a request the browser would send without asking first.
+const UI_ORIGIN = new URL(config.oidc.baseUrl).origin;
 app.use((req, res, next) => {
-  res.setHeader("Access-Control-Allow-Origin", req.headers.origin || "*");
-  res.setHeader(
-    "Access-Control-Allow-Methods",
-    "GET, POST, PUT, DELETE, PATCH, OPTIONS",
-  );
-  res.setHeader(
-    "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, Cookie",
-  );
-  res.setHeader("Access-Control-Allow-Credentials", "true");
+  const { origin } = req.headers;
+  res.setHeader("Vary", "Origin");
+  if (origin === UI_ORIGIN) {
+    res.setHeader("Access-Control-Allow-Origin", UI_ORIGIN);
+    res.setHeader(
+      "Access-Control-Allow-Methods",
+      "GET, POST, PUT, DELETE, PATCH, OPTIONS",
+    );
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, Cookie",
+    );
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+  } else if (origin && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    return res.status(403).json({ error: "origin not allowed" });
+  }
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });

@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import type { AgentNodeStatus } from '~/types/factory'
+import type { AgentNodeStatus, AgentProgress } from '~/types/factory'
+
+type StationId = 'agent-a' | 'agent-b' | 'agent-c'
 
 const props = defineProps<{
-  nodes: Record<'agent-a' | 'agent-b' | 'agent-c', AgentNodeStatus>
+  nodes: Record<StationId, AgentNodeStatus>
+  progress: Partial<Record<StationId, AgentProgress>>
 }>()
 
 // prompts/improvements/01_05_add_identity.md: friendly display names,
@@ -21,6 +24,19 @@ const STATUS_LABEL: Record<AgentNodeStatus, string> = {
   reasoning: 'Reasoning',
   acting: 'Acting',
   done: 'Done',
+  failed: 'Failed',
+}
+
+const now = useNow()
+
+// What the agent is doing right now, between two evidence events.
+function stepOf(id: StationId): string | null {
+  const step = props.progress[id]
+  if (!step || !['reasoning', 'acting'].includes(props.nodes[id])) return null
+  const what = step.phase === 'tool' && step.tool
+    ? `Calling ${step.tool.replaceAll('_', ' ')}`
+    : `Thinking, turn ${step.turn}`
+  return `${what} · ${formatSeconds(Math.max(0, Math.floor((now.value - step.since) / 1000)))}`
 }
 
 function pathActive(fromStatus: AgentNodeStatus) {
@@ -36,6 +52,7 @@ function pathActive(fromStatus: AgentNodeStatus) {
           <span class="station-label">{{ station.label }}</span>
           <span class="station-role">{{ station.role }}</span>
           <span class="state-pill station-pill">{{ STATUS_LABEL[nodes[station.id]] }}</span>
+          <span class="station-step mono">{{ stepOf(station.id) }}</span>
         </div>
         <div
           v-if="i < stations.length - 1"
@@ -85,6 +102,9 @@ function pathActive(fromStatus: AgentNodeStatus) {
   font-size: 11px;
   color: var(--color-text-muted);
 }
+.station-step { min-height: 16px; font-size: 11px; color: var(--color-text-secondary); }
+.station.is-failed { border-color: var(--color-state-critical); }
+.station.is-failed .station-pill { color: var(--color-state-critical); }
 .station-pill { align-self: flex-start; margin-top: 4px; }
 
 .station.is-idle { border-color: var(--color-border-subtle); }

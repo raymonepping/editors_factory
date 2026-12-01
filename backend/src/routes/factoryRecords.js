@@ -1,19 +1,19 @@
 // src/routes/factoryRecords.js — paginated raw order records for the
 // dashboard's "Recent records" panel (prompts/frontend/01_01's own
 // Factory State region shows only aggregate counters; this is the first
-// place the dashboard shows individual rows). Public, unauthenticated,
-// matching routes/events.js's and routes/factoryState.js's own "dashboard
-// telemetry, not an agent tool call" pattern.
+// place the dashboard shows individual rows). A human-boundary
+// read, like routes/events.js.
 
 import { Router } from "express";
 import { getPool } from "../db.js";
+import { requireHumanSession } from "../auth/index.js";
 
 export const factoryRecordsRouter = Router();
 
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 50;
 
-factoryRecordsRouter.get("/factory-records", async (req, res, next) => {
+factoryRecordsRouter.get("/factory-records", requireHumanSession, async (req, res, next) => {
   try {
     const limit = Math.min(
       MAX_LIMIT,

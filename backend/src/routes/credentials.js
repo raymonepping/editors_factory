@@ -21,6 +21,7 @@ import {
   ORDER_STATUSES,
   bindMandate,
   buildStandardMandate,
+  isStandardChange,
 } from "../mandate.js";
 
 /**
@@ -285,11 +286,26 @@ credentialsRouter.post("/credentials", agentJwtAuth, async (req, res, next) => {
     const role = profile === "bad" ? "factory-bad-role" : "factory-good-role";
 
     const dagContext = await getAttemptDagContext(req, runId);
-    if (req.body?.exception && (profile !== "good" || dagContext)) {
+
+    // Corrector tends to ask for an exception where its mandate already
+    // covers the change. Withholding that for a human stranded the run on
+    // an approval that had nothing to decide.
+    let exception = req.body?.exception ?? null;
+    if (
+      exception &&
+      profile === "good" &&
+      (await isStandardChange(
+        dagContext ? null : state.getTask(taskId),
+        exception,
+      ))
+    ) {
+      exception = null;
+    }
+    if (exception && (profile !== "good" || dagContext)) {
       return res.status(400).json({
         error: "exception_not_applicable",
         message:
-          "Mandate exceptions apply to the GOOD profile's fixed-chain workflow only.",
+          "Mandate exceptions apply to the GOOD profile's fixed-chain workflow only. Call request_credential without an exception.",
       });
     }
     if (dagContext && Number(dagContext.attemptNumber) > 1) {
@@ -346,7 +362,6 @@ credentialsRouter.post("/credentials", agentJwtAuth, async (req, res, next) => {
     // Control-Group-gated path as a second credential. The agent names
     // the order, the target status and why; Vault withholds the
     // credential until a member of control-group-approvers authorizes it.
-    const exception = req.body?.exception ?? null;
     if (exception) {
       const orderId = Number(exception.orderId);
       const toStatus = String(exception.toStatus ?? "");
@@ -404,7 +419,7 @@ credentialsRouter.post("/credentials", agentJwtAuth, async (req, res, next) => {
         approvalId,
         exception: requested,
         message:
-          "A change outside the task's mandate requires human authorization in Vault before it can be made.",
+          "A change outside the task's mandate requires human authorization in Vault before it can be made. For the changes inside it, call request_credential now without an exception.",
       });
     }
 

@@ -21,6 +21,7 @@ import { backendClient, subscribeEvents } from "./backendClient.js";
 import { chat } from "./ollamaClient.js";
 import { TOOLS, schemasFor } from "./tools.js";
 import { beat } from "./heartbeat.js";
+import { beginWork, stopAllWork, WorkStopped } from "./activeWork.js";
 
 const TASK_EVENT_ACTIONS = new Set(["task.created", "task.delegated"]);
 const processedTaskIds = new Set(); // guards against any duplicate SSE delivery
@@ -32,6 +33,10 @@ export async function startTaskRuntime(identity, { signal } = {}) {
 
   await subscribeEvents(
     ({ type, payload }) => {
+      if (type === "demo_runs" && payload.status !== "running") {
+        stopAllWork(`run ended (${payload.status})`);
+        return;
+      }
       if (type !== "audit_events") return;
       if (payload.actor_id !== config.identity) return;
       if (!TASK_EVENT_ACTIONS.has(payload.action)) return;
@@ -39,6 +44,9 @@ export async function startTaskRuntime(identity, { signal } = {}) {
       if (processedTaskIds.has(payload.task_id)) return;
       processedTaskIds.add(payload.task_id);
 
+      // One task per actor (backend/src/state.js): a newer one replaces
+      // whatever this agent was still doing, rather than queueing behind it.
+      stopAllWork("superseded by a newer task");
       handleTask(identity, payload.task_id).catch((err) => {
         console.error(
           `[${config.identity}] task ${payload.task_id} failed:`,
@@ -52,36 +60,38 @@ export async function startTaskRuntime(identity, { signal } = {}) {
   clearInterval(heartbeatTimer); // subscribeEvents only resolves once `signal` aborts
 }
 
-async function handleTask(identity, taskId) {
-  // Wave 6: mints a JWT bound to this exact task before making any other
-  // backend call — the static per-agent token (config.agentToken) is
-  // used for nothing else from this point forward.
-  await backendClient.bootstrapToken();
-  const task = await backendClient.getTask(taskId);
-  if (!task) {
-    console.error(
-      `[${config.identity}] task ${taskId} not found (already reset?)`,
-    );
-    return;
-  }
-  console.log(
-    `[${config.identity}] task ${taskId} received — goal: "${task.goal}"`,
-  );
-
-  const timeout = new Promise((_, reject) =>
-    setTimeout(
-      () => reject(new Error("AGENT_TASK_TIMEOUT_MS exceeded")),
-      config.taskTimeoutMs,
-    ),
-  );
-
+export async function handleTask(identity, taskId) {
+  const work = beginWork(config.taskTimeoutMs);
   try {
-    await Promise.race([runLoop(identity, task), timeout]);
-  } catch (err) {
+    // Wave 6: mints a JWT bound to this exact task before making any other
+    // backend call — the static per-agent token (config.agentToken) is
+    // used for nothing else from this point forward.
+    await backendClient.bootstrapToken();
+    const task = await backendClient.getTask(taskId);
+    if (!task) {
+      console.error(
+        `[${config.identity}] task ${taskId} not found (already reset?)`,
+      );
+      return;
+    }
+    console.log(
+      `[${config.identity}] task ${taskId} received — goal: "${task.goal}"`,
+    );
+    await runLoop(identity, task, work.signal);
+  } catch (caught) {
+    // fetch reports an abort as its own AbortError; the signal knows why.
+    const err = work.signal.aborted ? work.signal.reason : caught;
     console.error(
       `[${config.identity}] task ${taskId} ended with error:`,
       err.message,
     );
+    // Every failure hands its credential back, exactly like a success. The
+    // exception is work that was stopped because its task is already gone.
+    if (!(err instanceof WorkStopped)) {
+      await reportCompletion(taskId, "failed");
+    }
+  } finally {
+    work.end();
   }
 }
 
@@ -122,7 +132,7 @@ export function mentionsATool(text, toolNames) {
   });
 }
 
-async function runLoop(identity, task) {
+async function runLoop(identity, task, signal) {
   const toolNames = identity.tools;
   const toolSchemas = schemasFor(toolNames);
   const ctx = { task, identity: config.identity };
@@ -138,7 +148,8 @@ async function runLoop(identity, task) {
   const MAX_NUDGES = 2;
 
   for (let iteration = 1; iteration <= config.maxIterations; iteration += 1) {
-    const message = await chat({ messages, tools: toolSchemas });
+    backendClient.reportProgress({ phase: "thinking", turn: iteration });
+    const message = await chat({ messages, tools: toolSchemas, signal });
 
     if (!message.toolCalls.length) {
       if (
@@ -189,6 +200,12 @@ async function runLoop(identity, task) {
 
     let delegated = false;
     for (const call of message.toolCalls) {
+      signal.throwIfAborted();
+      backendClient.reportProgress({
+        phase: "tool",
+        turn: iteration,
+        tool: call.name,
+      });
       const result = await executeTool(call, toolNames, ctx);
       messages.push({
         role: "tool",
@@ -214,7 +231,7 @@ async function runLoop(identity, task) {
   // Also a genuine terminal state for this agent's own involvement — no
   // further iteration will happen, so a lingering credential is exactly
   // the gap Prompt 01.02 Phase 2 closes, same as the natural-stop path.
-  await reportCompletion(task.taskId);
+  await reportCompletion(task.taskId, "failed");
 }
 
 // Prompt 01.02 Phase 2: never called from the "delegated onward" return
@@ -235,10 +252,10 @@ async function runLoop(identity, task) {
 // bootstrap check only cares whether the task is still active (it is,
 // right up until this call succeeds), not how old the previous token
 // was.
-async function reportCompletion(taskId) {
+async function reportCompletion(taskId, outcome = "completed") {
   try {
     await backendClient.bootstrapToken();
-    await backendClient.completeTask(taskId);
+    await backendClient.completeTask(taskId, outcome);
   } catch (err) {
     console.error(
       `[${config.identity}] failed to report completion for task ${taskId}:`,
@@ -263,7 +280,9 @@ async function executeTool(call, allowedToolNames, ctx) {
     // a thrown error from backendClient (non-2xx) — returned to the
     // model as a normal tool result, not a crash, so it can reason about
     // the denial (prompts/agents/04_01's own "retry with a narrower
-    // action" expectation).
+    // action" expectation). A 401 is different: the JWT outlives the task
+    // timeout, so it only ever means the task itself is gone.
+    if (err.status === 401) throw new WorkStopped(err.message);
     return { error: err.message };
   }
 }

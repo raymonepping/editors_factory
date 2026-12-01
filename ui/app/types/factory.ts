@@ -140,6 +140,7 @@ export interface DemoMode {
   // The CURRENT run's own stored workflow_mode — distinct from
   // WorkflowModeResponse's in-memory "what the next run will get"
   // value. null when there is no current run.
+  serverTime?: number
   currentRunWorkflowMode: WorkflowMode | null
 }
 
@@ -168,7 +169,39 @@ export interface Task {
 // own runLoop() returns immediately after a successful delegate_task call,
 // so by the time the task.delegated audit event reaches the dashboard, the
 // delegating agent's own involvement has already fully ended.
-export type AgentNodeStatus = 'idle' | 'reasoning' | 'acting' | 'done'
+export type AgentNodeStatus = 'idle' | 'reasoning' | 'acting' | 'done' | 'failed'
+
+export interface AgentProgress {
+  phase: 'thinking' | 'tool'
+  turn: number
+  tool?: string
+  /** Client clock, ms: when this step was reported. */
+  since: number
+}
+
+// GET /api/demo/compare — the latest finished run per profile and workflow,
+// summarised from evidence (backend/src/runs.js).
+export interface RunSummary {
+  run_id: string
+  profile: Profile
+  workflow: WorkflowMode
+  started: string
+  duration_seconds: number
+  /** Corrector's recorded effective authority; null in v2, which has no delegation. */
+  authority: string[] | null
+  credentials: {
+    role: string
+    ttlSeconds: number
+    renewals: number
+    heldSeconds: number | null
+    revokedReason: string | null
+  }[]
+  decisions: { action: string; result: 'ALLOW' | 'DENY'; count: number }[]
+  changes: { table: string; action: string; rows: number }[]
+  findings: { severity: string; title: string }[]
+}
+
+export type RunComparison = Record<WorkflowMode, { bad: RunSummary | null; good: RunSummary | null }>
 
 export const DESTRUCTIVE_ACTIONS = new Set([
   'orders.delete',
@@ -242,7 +275,7 @@ export interface DagNodeAttempt {
   revocation_reason: string | null
   input_evidence: unknown
   output_evidence: unknown
-  error_details: unknown
+  error_details: { message?: string } | null
   started_at: string
   ended_at: string | null
 }

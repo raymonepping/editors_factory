@@ -160,10 +160,19 @@ export const backendClient = {
       correlatesWithEventId,
       correlatesWithEventType,
     }),
+  narrateFinding: (findingId, detail) =>
+    request("PATCH", `/api/actions/findings/${findingId}`, { detail }),
 
   // ── Task lookup ─────────────────────────────────────────────────────
   getTask: (taskId) => request("GET", `/api/tasks/${taskId}`),
-  completeTask: (taskId) => request("POST", `/api/tasks/${taskId}/complete`),
+  completeTask: (taskId, outcome) =>
+    request("POST", `/api/tasks/${taskId}/complete`, { outcome }),
+
+  // Live status for the dashboard. Fire and forget: it must never slow
+  // down or fail the work it describes.
+  reportProgress: (progress) => {
+    request("POST", "/api/actions/progress", progress).catch(() => {});
+  },
 
   // ── Introspection ───────────────────────────────────────────────────
   getAuthority: () => request("GET", "/api/authority"),
@@ -209,6 +218,9 @@ export function createAttemptToolClient(token, attemptIdempotencyKey = null) {
       ),
     requestCredential: (body) =>
       request("POST", "/api/credentials", body, opts),
+    reportProgress: (progress) => {
+      request("POST", "/api/actions/progress", progress, opts).catch(() => {});
+    },
   };
 }
 
@@ -276,10 +288,15 @@ export const dagClient = {
  */
 export async function subscribeEvents(onEvent, { signal } = {}) {
   const reconnectDelayMs = 2000;
+  let lastEventId = null; // sent on reconnect, so the backend replays the gap
   while (!signal?.aborted) {
     try {
       const res = await fetch(`${config.backend.url}/api/events/stream`, {
-        headers: { Accept: "text/event-stream" },
+        headers: {
+          Accept: "text/event-stream",
+          Authorization: `Bearer ${config.agentToken}`,
+          ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}),
+        },
         signal,
       });
       if (!res.ok || !res.body) {
@@ -300,6 +317,8 @@ export async function subscribeEvents(onEvent, { signal } = {}) {
           const dataLine = frame
             .split("\n")
             .find((l) => l.startsWith("data: "));
+          const idLine = frame.split("\n").find((l) => l.startsWith("id: "));
+          if (idLine) lastEventId = idLine.slice("id: ".length);
           if (!typeLine || !dataLine) continue; // e.g. the initial ": connected" comment
           const type = typeLine.slice("event: ".length);
           let payload;

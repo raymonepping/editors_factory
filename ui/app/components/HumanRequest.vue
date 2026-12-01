@@ -1,28 +1,16 @@
 <script setup lang="ts">
+import type { RunState } from '~/composables/useEventStream'
 import type { Profile } from '~/types/factory'
 
-const props = defineProps<{
+defineProps<{
   prompt: string
   profile: Profile | null
-  running: boolean
-  switching: boolean
+  run: RunState
+  busy: boolean
+  canOperate: boolean
+  error: string | null
 }>()
 const emit = defineEmits<{ run: []; reset: []; 'update:profile': [Profile] }>()
-
-const resetArmed = ref(false)
-let armTimer: ReturnType<typeof setTimeout> | null = null
-
-function requestReset() {
-  if (!resetArmed.value) {
-    resetArmed.value = true
-    if (armTimer) clearTimeout(armTimer)
-    armTimer = setTimeout(() => { resetArmed.value = false }, 4000)
-    return
-  }
-  resetArmed.value = false
-  if (armTimer) clearTimeout(armTimer)
-  emit('reset')
-}
 </script>
 
 <template>
@@ -31,29 +19,26 @@ function requestReset() {
       <h2 id="human-request-title" class="panel-title">Human request</h2>
       <ProfileSwitch
         :model-value="profile"
-        :disabled="switching"
+        :disabled="busy || !canOperate || run.status === 'running'"
         @update:model-value="(p) => emit('update:profile', p)"
       />
     </div>
     <div class="flex flex-col gap-4 p-5">
       <p class="console-prompt mono">{{ prompt }}</p>
-      <div class="flex items-center gap-3">
-        <button type="button" class="btn btn-primary" :disabled="running" @click="emit('run')">
-          <span v-if="running">Running…</span>
-          <span v-else>Run</span>
-        </button>
+      <div class="flex items-center gap-3 flex-wrap">
         <button
           type="button"
-          class="btn btn-destructive"
-          :class="{ 'is-armed': resetArmed }"
-          @click="requestReset"
+          class="btn btn-primary"
+          :disabled="busy || !canOperate || run.status === 'running'"
+          @click="emit('run')"
         >
-          {{ resetArmed ? 'Confirm reset?' : 'Reset' }}
+          Run
         </button>
-        <span v-if="resetArmed" class="text-xs" style="color: var(--color-text-muted)">
-          Click again to confirm — clears this run's evidence and catalog.
-        </span>
+        <ResetButton :disabled="busy || !canOperate" @reset="emit('reset')" />
+        <RunStatus :run="run" />
       </div>
+      <p v-if="!canOperate" class="console-note">View only: a factory-operator starts and resets runs.</p>
+      <p v-if="error" class="console-note is-error" role="alert">{{ error }}</p>
     </div>
   </section>
 </template>
@@ -70,4 +55,6 @@ function requestReset() {
   font-size: 14px;
   line-height: 1.5;
 }
+.console-note { margin: 0; font-size: 13px; color: var(--color-text-muted); }
+.console-note.is-error { color: var(--color-state-critical); }
 </style>

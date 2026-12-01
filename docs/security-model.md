@@ -173,7 +173,7 @@ The exact action strings and ceilings are defined in `backend/src/policy.js`. Th
 
 ## Audit and detection
 
-The API publishes evidence after writes to the evidence tables. Agent D applies deterministic classifications, then may use Ollama to produce a short narrative. Finding identifiers and correlation fields tie detections to source events.
+The API publishes evidence after writes to the evidence tables. Agent D applies deterministic classifications, records the finding at once, then may use Ollama to add a short narrative to it. Finding identifiers and correlation fields tie detections to source events.
 
 Four v2-specific signals extend the same deterministic classification scheme:
 
@@ -193,14 +193,23 @@ The dashboard's traffic-light state reflects evidence:
 
 Factory state is derived separately from database data. It is `HEALTHY`, `DEGRADED`, or `FAILED`; a destructive delete in the current run produces `FAILED`.
 
+## Who may read the evidence
+
+Evidence, findings, factory state, authority and demo settings need a signed-in human (either role) or the CLI token. The event stream also accepts an agent's own token. `GET /api/health` stays open for the container health check and returns only whether Vault and the database are reachable.
+
+The dashboard's origin (`FACTORY_BASE_URL`) is the only one CORS allows. A state-changing request from any other origin is refused with 403, whatever credential it carries: the session cookie is valid for every port on `localhost`, so another local page must not be able to use it.
+
 ## Reset and revocation
 
-`make reset` performs two operations with separate identities:
+`POST /api/demo/reset` (the dashboard's Reset, `make reset` and `make demo-v2-*`) revokes known Vault leases, clears evidence, and restores the catalog in one transaction.
 
-1. the API revokes known Vault leases and clears evidence through its bounded backend credential;
-2. the host applies `scripts/seed.sql` as the PostgreSQL management user to restore domain data.
+The API still holds no write privilege on the product and order tables. It may execute one `SECURITY DEFINER` function, `factory_reset_catalog()` (migration 014), which restores the fixed seed data and takes no arguments. `EXECUTE` is revoked from `PUBLIC` and granted only in `factory-backend-role`, so no BAD or GOOD agent credential can call it. The consequence to accept: whoever holds the backend's own database credential can put the catalog back to its seed, and change nothing else in it. Before migration 014 a separate host step did this, and any reset that skipped that step left the previous run's catalog in place.
 
-The API is intentionally unable to reset product and order tables with its own credential. Combining these operations would weaken the boundary the demo is meant to show.
+The latest finished BAD and GOOD run of each workflow keep their evidence through a reset, for the Compare page. Everything else is deleted.
+
+## When an agent stops without finishing
+
+A task that times out, hits its turn limit or fails on a model error is reported as failed, and its credential is revoked with reason `task_failed`. A reset or profile switch stops agents mid-turn. An agent that crashes cannot report anything, so the API stops renewing a credential once it is older than the agents' task timeout and revokes it with reason `task_deadline_exceeded`.
 
 ## Known scope limits
 

@@ -22,6 +22,7 @@ export default defineNuxtConfig({
 
   app: {
     head: {
+      htmlAttrs: { lang: 'en' },
       title: 'The Factory',
       meta: [
         { name: 'description', content: 'The Factory — delegated-authority AI agent demo control room' },
@@ -29,7 +30,8 @@ export default defineNuxtConfig({
         { name: 'color-scheme', content: 'light' },
       ],
       link: [
-        { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+        // Bump ?v when the file changes: browsers keep a favicon by its URL.
+        { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg?v=2' },
       ],
     },
   },

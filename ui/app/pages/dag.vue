@@ -3,6 +3,7 @@
 // Its own route, not folded into Overview — mirrors agent-d.vue's own
 // precedent of keeping a genuinely distinct execution model in its own
 // place rather than crowding the v1 story.
+import { apiErrorMessage } from '~/composables/useDemoApi'
 import type { AuthorityMechanism, DagNodeKey, FaultInjectionMode, Profile, WorkflowMode } from '~/types/factory'
 
 definePageMeta({ layout: 'dashboard' })
@@ -13,7 +14,12 @@ const {
   dagNarrativeSteps,
   setDemoModeLocal,
   refreshDagTopology,
+  resetLocalState,
+  refreshFactoryState,
+  refreshAuthority,
+  run,
 } = useEventStream()
+const { canOperate } = useSession()
 
 // prompts/frontend/01_04: Graph is the existing, unchanged default —
 // nobody's current workflow shifts under them. Story reads the same
@@ -30,6 +36,7 @@ const {
   getAuthorityMechanism,
   setAuthorityMechanism,
   initDagRun,
+  resetDemo,
   retryDagNode,
 } = useDemoApi()
 
@@ -89,96 +96,97 @@ const runActive = computed(() => {
   return status === 'pending' || status === 'running'
 })
 
-async function onProfileChange(profile: Profile) {
-  switching.value = true
-  try {
-    const mode = await setDemoMode(profile)
-    setDemoModeLocal(mode)
-    // Switching profile starts a fresh run (server-side), which captures
-    // whatever workflow_mode is currently in memory — already in this
-    // same response, no extra fetch needed.
-    currentRunWorkflowMode.value = mode.currentRunWorkflowMode
-  } finally {
-    switching.value = false
-  }
-}
+const controlSummary = computed(() =>
+  [
+    demoMode.value?.profile?.toUpperCase(),
+    workflowMode.value,
+    faultInjectionMode.value && `fault: ${faultInjectionMode.value}`,
+    authorityMechanism.value,
+  ].filter(Boolean).join(' · ').replaceAll('_', ' '),
+)
 
-async function onWorkflowModeChange(mode: WorkflowMode) {
+// The current run captured these controls when it was created, so a change
+// only reaches the next one.
+const controlsChanged = ref(false)
+
+async function changeControl(change: () => Promise<void>) {
   switching.value = true
   startError.value = null
   try {
-    const res = await setWorkflowMode(mode)
-    workflowMode.value = res.workflowMode
+    await change()
+    controlsChanged.value = true
+  } catch (err) {
+    startError.value = apiErrorMessage(err, 'Could not change this control.')
   } finally {
     switching.value = false
   }
 }
 
-async function onFaultInjectionModeChange(mode: FaultInjectionMode) {
-  switching.value = true
-  try {
-    const res = await setFaultInjectionMode(mode)
-    faultInjectionMode.value = res.faultInjectionMode
-  } finally {
-    switching.value = false
-  }
+async function onProfileChange(profile: Profile) {
+  await changeControl(async () => {
+    const mode = await setDemoMode(profile)
+    setDemoModeLocal(mode)
+    currentRunWorkflowMode.value = mode.currentRunWorkflowMode
+  })
+  // Switching profile starts a fresh run server-side, with every control as it is now.
+  if (!startError.value) controlsChanged.value = false
 }
 
-async function onAuthorityMechanismChange(mechanism: AuthorityMechanism) {
-  switching.value = true
+function onWorkflowModeChange(mode: WorkflowMode) {
+  return changeControl(async () => { workflowMode.value = (await setWorkflowMode(mode)).workflowMode })
+}
+
+function onFaultInjectionModeChange(mode: FaultInjectionMode) {
+  return changeControl(async () => {
+    faultInjectionMode.value = (await setFaultInjectionMode(mode)).faultInjectionMode
+  })
+}
+
+function onAuthorityMechanismChange(mechanism: AuthorityMechanism) {
+  return changeControl(async () => {
+    authorityMechanism.value = (await setAuthorityMechanism(mechanism)).authorityMechanism
+  })
+}
+
+// A run that already has a DAG, or one created before a control changed,
+// cannot be started as shown: only a reset gives the next run the controls
+// above. A failed run is different: it is waiting for its Retry.
+const needsReset = computed(() => modeMismatch.value || controlsChanged.value || !!dagTopology.value?.run)
+const verifyFailure = computed(() => {
+  const node = dagTopology.value?.nodes.find((n) => n.node_key === 'verify')
+  if (node?.status !== 'failed') return null
+  const last = dagTopology.value?.attempts.filter((a) => a.node_id === node.node_id).at(-1)
+  return last?.error_details?.message ?? 'the outcome could not be confirmed'
+})
+const awaitingRetry = computed(() => dagTopology.value?.run?.status === 'failed')
+
+async function reset() {
+  await resetDemo()
+  resetLocalState()
+  controlsChanged.value = false
+  await Promise.all([refreshCurrentRunWorkflowMode(), refreshFactoryState(), refreshAuthority()])
+}
+
+async function onReset() {
+  starting.value = true
+  startError.value = null
   try {
-    const res = await setAuthorityMechanism(mechanism)
-    authorityMechanism.value = res.authorityMechanism
+    await reset()
+  } catch (err) {
+    startError.value = apiErrorMessage(err, 'Could not reset the factory.')
   } finally {
-    switching.value = false
+    starting.value = false
   }
 }
 
 async function onStartRun() {
-  // Found live: initDagRun() (POST /api/dag/runs) uses the backend's own
-  // server-side current run — it takes no run id from the client at
-  // all — so gating this on demoMode.value?.runId was both unnecessary
-  // and actively wrong: demoMode is populated by useEventStream's own
-  // backfill(), which may not have resolved yet on a fresh navigation
-  // straight to /dag, silently no-opping this click with no feedback.
   starting.value = true
   startError.value = null
   try {
+    if (needsReset.value) await reset()
     dagTopology.value = await initDagRun()
   } catch (err) {
-    // Found live: this used to only console.error — invisible during
-    // normal use, so a 409 here (workflow_mode switched via this page's
-    // own selector, but the CURRENT run was already created under the
-    // old mode — switching the selector alone never retroactively
-    // changes it) looked exactly like "nothing happens" from the
-    // button's own perspective. The real reason from factory-api
-    // (server/routes/gateway's own [...path].ts now forwards it instead
-    // of a generic message) is what actually tells the operator what to
-    // do next — surface it here rather than only in devtools.
-    //
-    // ofetch's own FetchError.data is the WHOLE parsed Nitro error body
-    // (found live — it is not, as it might look, just the inner `data`
-    // field the gateway route passed to createError): that body's own
-    // `statusMessage` is where the gateway's forwarded factory-api
-    // message actually lands. The body also carries a same-named but
-    // unrelated top-level `error: true` flag (Nitro's own "this is an
-    // error response" marker) — reading `err.data?.error` here would
-    // silently read that boolean instead of the real message, which is
-    // exactly what happened before this was checked against the real
-    // response shape rather than assumed.
-    const body = (err as { data?: { statusMessage?: string; message?: string } })?.data
-    const reason =
-      body?.statusMessage || body?.message || 'Failed to start the micro-DAG run — see server logs.'
-    // The real reason above is factory-api's own message, written for an
-    // API caller (it names the PUT/POST route to call) — accurate, but not
-    // actionable from the dashboard itself, which has no such route to
-    // click. Every 409 this button can hit shares the same real fix
-    // regardless of the specific reason: the CURRENT run doesn't match
-    // what's needed anymore, and a reset starts a fresh one that does.
-    // Keep the real reason visible (don't replace it — it's still the
-    // honest "what actually happened"), just add the concrete next step.
-    startError.value = `${reason} Reset the factory, then try again.`
-    console.error('Failed to start micro-DAG run:', err)
+    startError.value = apiErrorMessage(err, 'Failed to start the micro-DAG run — see server logs.')
   } finally {
     starting.value = false
   }
@@ -203,55 +211,58 @@ async function onRetry(nodeKey: DagNodeKey) {
     await retryDagNode(dagTopology.value.run.run_id, nodeKey)
     refreshDagTopology(dagTopology.value.run.run_id)
   } catch (err) {
-    const body = (err as { data?: { statusMessage?: string; message?: string } })?.data
-    startError.value =
-      body?.statusMessage || body?.message || `Failed to retry "${nodeKey}" — see server logs.`
-    console.error(`Failed to retry node "${nodeKey}":`, err)
+    startError.value = apiErrorMessage(err, `Failed to retry "${nodeKey}" — see server logs.`)
   }
 }
 </script>
 
 <template>
   <div class="dag-page">
-    <WorkflowControlBar
-      :profile="demoMode?.profile ?? null"
-      :workflow-mode="workflowMode"
-      :fault-injection-mode="faultInjectionMode"
-      :authority-mechanism="authorityMechanism"
-      :disabled="switching || runActive"
-      @update:profile="onProfileChange"
-      @update:workflow-mode="onWorkflowModeChange"
-      @update:fault-injection-mode="onFaultInjectionModeChange"
-      @update:authority-mechanism="onAuthorityMechanismChange"
-    />
+    <details class="dag-controls" :open="!runActive && !awaitingRetry">
+      <summary class="dag-controls-summary">
+        <span>Controls for the next run</span>
+        <span class="mono dag-controls-values">{{ controlSummary }}</span>
+      </summary>
+      <WorkflowControlBar
+        :profile="demoMode?.profile ?? null"
+        :workflow-mode="workflowMode"
+        :fault-injection-mode="faultInjectionMode"
+        :authority-mechanism="authorityMechanism"
+        :disabled="switching || runActive || !canOperate"
+        @update:profile="onProfileChange"
+        @update:workflow-mode="onWorkflowModeChange"
+        @update:fault-injection-mode="onFaultInjectionModeChange"
+        @update:authority-mechanism="onAuthorityMechanismChange"
+      />
+    </details>
 
     <div v-if="workflowMode === 'recoverable_dag'" class="dag-start-row">
       <button
         type="button"
         class="btn btn-primary"
-        :disabled="starting || runActive"
+        :disabled="starting || runActive || awaitingRetry || !canOperate"
         @click="onStartRun"
       >
-        <span v-if="starting">Starting…</span>
+        <span v-if="starting">Working…</span>
         <span v-else-if="runActive">Run in progress</span>
+        <span v-else-if="needsReset && !awaitingRetry">Reset and start</span>
         <span v-else>Start Micro-DAG Run</span>
       </button>
-      <p v-if="modeMismatch" class="dag-error">
-        The current run was started under "{{ currentRunWorkflowMode }}", not
-        Recoverable Micro-DAG — Start will fail until you reset the factory.
-        Reset now, then start.
+      <ResetButton :disabled="starting || !canOperate" @reset="onReset" />
+      <RunStatus v-if="dagTopology?.run" :run="run" />
+      <p v-if="awaitingRetry" class="dag-start-hint">
+        {{ verifyFailure ? `Verify: ${verifyFailure}. Retry Remediate, or reset.` : 'Retry the failed step below, or reset.' }}
       </p>
-      <p v-else class="dag-start-hint">
-        Uses the current run. Switching Execution Model does not change a
-        run already in progress or already reset — if you just switched
-        to Recoverable Micro-DAG, reset the factory now so the next run
-        picks it up, then start.
+      <p v-else-if="needsReset && !runActive" class="dag-start-hint">
+        The current run cannot be started again. Reset and start gives the
+        next run the controls above.
       </p>
     </div>
     <p v-else class="dag-start-hint">
       Switch Execution Model to "Recoverable Micro-DAG (v2)" to start a v2 run.
     </p>
-    <p v-if="startError" class="dag-error">{{ startError }}</p>
+    <p v-if="!canOperate" class="dag-start-hint">View only: a factory-operator starts, retries and resets runs.</p>
+    <p v-if="startError" class="dag-error" role="alert">{{ startError }}</p>
 
     <div class="dag-tabs" role="tablist" aria-label="Run view">
       <button
@@ -279,6 +290,7 @@ async function onRetry(nodeKey: DagNodeKey) {
     <DagVisualizer
       v-show="activeTab === 'graph'"
       :topology="dagTopology"
+      :can-operate="canOperate"
       @select-node="onSelectNode"
       @retry="onRetry"
     />
@@ -323,8 +335,20 @@ async function onRetry(nodeKey: DagNodeKey) {
   color: var(--color-text-primary);
   border-bottom-color: var(--color-accent-primary);
 }
+.dag-controls-summary {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 4px 2px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.dag-controls-values { font-size: 12px; font-weight: 400; color: var(--color-text-muted); }
 .dag-start-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }

@@ -56,6 +56,18 @@ export async function buildStandardMandate(task) {
     );
 }
 
+/**
+ * Does the standard mandate already allow this requested "exception"? Then
+ * it is none: a human has nothing to decide, and the normal credential
+ * covers it without granting anything more.
+ */
+export async function isStandardChange(task, { orderId, toStatus } = {}) {
+  const mandate = await buildStandardMandate(task);
+  return mandate.some(
+    (m) => m.orderId === Number(orderId) && m.to === toStatus,
+  );
+}
+
 /** Write the mandate rows for one Vault-issued PostgreSQL login. */
 export async function bindMandate(
   dbUser,

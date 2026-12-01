@@ -11,6 +11,7 @@
 import { DESTRUCTIVE_ACTIONS } from '~/types/factory'
 import type {
   AgentNodeStatus,
+  AgentProgress,
   AuthorityMap,
   CredentialEvent,
   DagNodeKey,
@@ -30,6 +31,11 @@ import type {
 // at whichever of the credential-authority / boundary-denial /
 // destructive-mutation / contained-mutation steps actually happened,
 // not from a hardcoded profile branch.
+export interface RunState {
+  status: 'idle' | 'running' | 'completed' | 'failed' | 'stalled'
+  elapsedSeconds: number
+}
+
 export interface NarrativeStep {
   id: string
   text: string
@@ -96,6 +102,13 @@ function deriveNarrative(entries: TimelineEntry[]): NarrativeStep[] {
           id: `cred-revoked-${e.credential_event_id}`,
           text: "Corrector's credential was revoked — task complete",
           tone: 'neutral',
+        })
+      } else if (e.revoked_at && e.revoked_reason?.startsWith('task_') && !revokedSeen.has(e.credential_event_id)) {
+        revokedSeen.add(e.credential_event_id)
+        steps.push({
+          id: `cred-revoked-${e.credential_event_id}`,
+          text: "Corrector did not finish — its credential was revoked anyway",
+          tone: 'warning',
         })
       }
     }
@@ -177,7 +190,9 @@ function deriveDagNarrative(topology: DagRunTopology | null): NarrativeStep[] {
           : ''
         steps.push({
           id: `dag-retry-${attempt.attempt_id}`,
-          text: prior.authority_status === 'revoked'
+          text: prior.execution_status === 'completed'
+            ? `Verification rejected ${label.toLowerCase()}'s result — a fresh attempt took over with fresh authority`
+            : prior.authority_status === 'revoked'
             ? `${label}'s first attempt failed; its authority was revoked${revokedNote} — a fresh attempt took over with fresh authority`
             : `${label}'s first attempt failed — a fresh attempt took over`,
           tone: 'warning',
@@ -207,7 +222,7 @@ function deriveDagNarrative(topology: DagRunTopology | null): NarrativeStep[] {
           steps.push({
             id: `dag-failed-${attempt.attempt_id}`,
             text: nodeKey === 'verify'
-              ? "The run's outcome could not be verified"
+              ? `Verification failed: ${attempt.error_details?.message ?? 'the outcome could not be confirmed'}`
               : `${label} failed${attempt.execution_status === 'timed_out' ? ' (timed out)' : ''}`,
             tone: 'critical',
           })
@@ -270,6 +285,18 @@ const amplificationEventId = ref<string | null>(null)
 // to its own later "revoked" update. Powers CredentialLedger.vue.
 const credentialEvents = reactive(new Map<string, CredentialEvent>())
 
+// What each agent is doing between two evidence events. Live only: the
+// backend never stores it (POST /api/actions/progress).
+const progress = reactive<Partial<Record<ChainActor, AgentProgress>>>({})
+
+// The v1 chain's own run. `outcome` comes from the last agent's real
+// task.completed / task.failed event, never from a quiet period.
+const chainRun = ref<{ startedAt: number; endedAt: number; outcome: 'completed' | 'failed' | null } | null>(null)
+const lastActivityAt = ref(0)
+// Longer than one agent's whole task timeout (300 s): past it, whatever was
+// running can no longer be running.
+const STALLED_AFTER_MS = 360_000
+
 // v2 (prompts/v2/02_06): the recoverable micro-DAG's own live state.
 // SSE payloads for dag_nodes/dag_node_attempts carry only a partial
 // patch (whatever the emitting call site happened to have in hand —
@@ -304,7 +331,6 @@ function scheduleDagTopologyRefresh(runId: string | null | undefined) {
 }
 
 let source: EventSource | null = null
-let doneTimer: ReturnType<typeof setTimeout> | null = null
 let initialized = false
 
 function resetChainState() {
@@ -314,24 +340,34 @@ function resetChainState() {
   amplificationEventId.value = null
   riskState.value = 'NORMAL'
   credentialEvents.clear()
+  chainRun.value = null
+  for (const actor of CHAIN_ACTORS) delete progress[actor]
 }
 
-// Agent-c DOES now have an explicit completion signal (Prompt 01.02
-// Phase 2, agents/src/runtime.js -> POST /api/tasks/:taskId/complete) —
-// but it doesn't itself publish an SSE event. Its real, visible effect
-// is the credential_events row it triggers (revoked_reason=
-// 'task_completed', handled directly in applyEntry below), which DOES
-// publish. This timer stays as a fallback for the path that signal
-// can't cover: agent-c stopping WITHOUT ever having requested a
-// credential (nothing to revoke, so no credential_events row exists to
-// react to) — inferring completion from a quiet period after its last
-// real event in that specific case only, not faking progress with a
-// fixed-duration timer.
-function armDoneTimer() {
-  if (doneTimer) clearTimeout(doneTimer)
-  doneTimer = setTimeout(() => {
-    if (nodeStatus['agent-c'] === 'acting') nodeStatus['agent-c'] = 'done'
-  }, 4000)
+/** One row's identity. A credential appears twice on purpose: issued, revoked. */
+export function entryKey(e: TimelineEntry): string {
+  switch (e.type) {
+    case 'audit_events': return e.event_id
+    case 'authority_decisions': return e.decision_id
+    case 'credential_events': return `${e.credential_event_id}:${e.revoked_at ? 'revoked' : 'issued'}`
+    case 'database_changes': return e.change_id
+    case 'delegations': return e.delegation_id
+    case 'findings': return e.finding_id
+  }
+}
+
+export function entryTime(e: TimelineEntry): number {
+  const row = e as { revoked_at?: string | null; timestamp?: string; created_at?: string; issued_at?: string }
+  const ts = row.revoked_at ?? row.timestamp ?? row.created_at ?? row.issued_at
+  return ts ? new Date(ts).getTime() : 0
+}
+
+// A row can arrive again: a replay, a renewal, or a finding's narration.
+function upsert<T>(rows: T[], row: T, key: (r: T) => string): boolean {
+  const at = rows.findIndex((r) => key(r) === key(row))
+  if (at >= 0) rows[at] = row
+  else rows.push(row)
+  return at < 0
 }
 
 function applyEntry(entry: TimelineEntry, { fromHistory = false } = {}) {
@@ -349,18 +385,28 @@ function applyEntry(entry: TimelineEntry, { fromHistory = false } = {}) {
     timeline.value = []
     findings.value = []
   }
-  if (!fromHistory) timeline.value.push(entry)
+  upsert(timeline.value, entry, entryKey)
+  lastActivityAt.value = fromHistory ? Math.max(lastActivityAt.value, entryTime(entry)) : serverNow()
 
   if (entry.type === 'audit_events') {
     if (entry.action === 'task.created' && entry.actor_id === 'agent-a') {
       resetChainState()
       nodeStatus['agent-a'] = 'reasoning'
+      chainRun.value = { startedAt: entryTime(entry), endedAt: 0, outcome: null }
+    } else if (entry.action === 'task.completed' || entry.action === 'task.failed') {
+      const outcome = entry.action === 'task.completed' ? 'completed' : 'failed'
+      if (chainRun.value) Object.assign(chainRun.value, { outcome, endedAt: entryTime(entry) })
+      if (CHAIN_ACTORS.includes(entry.actor_id as ChainActor)) {
+        nodeStatus[entry.actor_id as ChainActor] = outcome === 'completed' ? 'done' : 'failed'
+        delete progress[entry.actor_id as ChainActor]
+      }
     } else if (entry.action === 'task.delegated') {
       if (entry.delegated_by && CHAIN_ACTORS.includes(entry.delegated_by as ChainActor)) {
         // The delegating agent's runLoop already returned by this point
         // (agents/src/runtime.js) — this event IS its completion signal,
         // not a handoff still in progress.
         nodeStatus[entry.delegated_by as ChainActor] = 'done'
+        delete progress[entry.delegated_by as ChainActor]
       }
       if (CHAIN_ACTORS.includes(entry.actor_id as ChainActor)) {
         nodeStatus[entry.actor_id as ChainActor] = 'reasoning'
@@ -373,7 +419,6 @@ function applyEntry(entry: TimelineEntry, { fromHistory = false } = {}) {
     if (CHAIN_ACTORS.includes(actor) && nodeStatus[actor] === 'reasoning') {
       nodeStatus[actor] = 'acting'
     }
-    if (actor === 'agent-c') armDoneTimer()
   }
 
   if (entry.type === 'credential_events') {
@@ -382,19 +427,15 @@ function applyEntry(entry: TimelineEntry, { fromHistory = false } = {}) {
       amplificationEventId.value = entry.credential_event_id
       if (nodeStatus['agent-c'] !== 'done') nodeStatus['agent-c'] = 'acting'
     }
-    if (entry.revoked_at && entry.revoked_reason === 'task_completed') {
-      if (doneTimer) clearTimeout(doneTimer)
-      nodeStatus['agent-c'] = 'done'
-    }
   }
 
   if (entry.type === 'database_changes') {
     if (!fromHistory) refreshFactoryState()
-    if (CHAIN_ACTORS.includes(entry.actor_id as ChainActor)) armDoneTimer()
   }
 
   if (entry.type === 'findings') {
-    findings.value.push(entry)
+    const isNew = upsert(findings.value, entry, (f) => f.finding_id)
+    if (!isNew) return // a narration added to a finding already counted
     const next = riskFromFinding(entry)
     if (next === 'CONTAINED') riskState.value = 'CONTAINED'
     else if (RISK_RANK[next] >= RISK_RANK[riskState.value]) riskState.value = next
@@ -420,7 +461,17 @@ async function refreshAuthority() {
   }
 }
 
+// Live events that arrive while the history is being fetched wait here, so
+// a row can be neither lost between the two reads nor applied out of order.
+let pendingLive: TimelineEntry[] | null = null
+let backfillAgain = false
+
 async function backfill() {
+  if (pendingLive) {
+    backfillAgain = true
+    return
+  }
+  pendingLive = []
   const { getDemoMode, getEventsHistory, getFindings, getFactoryState, getAuthority } = useDemoApi()
   const [mode, history, findingRows, state, authority] = await Promise.allSettled([
     getDemoMode(),
@@ -429,36 +480,87 @@ async function backfill() {
     getFactoryState(),
     getAuthority(),
   ])
-  if (mode.status === 'fulfilled') demoMode.value = mode.value
+  if (mode.status === 'fulfilled') {
+    demoMode.value = mode.value
+    if (mode.value.serverTime) syncServerTime(mode.value.serverTime)
+  }
   if (state.status === 'fulfilled') factoryState.value = state.value
   if (authority.status === 'fulfilled') authorityMap.value = authority.value
-  if (history.status === 'fulfilled') {
-    timeline.value = history.value
-    for (const entry of history.value) applyEntry(entry, { fromHistory: true })
-  }
-  if (findingRows.status === 'fulfilled') {
+  if (history.status === 'fulfilled' && findingRows.status === 'fulfilled') {
+    timeline.value = []
     findings.value = []
-    for (const f of findingRows.value) applyEntry({ type: 'findings', ...f }, { fromHistory: true })
+    lastActivityAt.value = 0
+    resetChainState()
+    const rows = [
+      ...history.value,
+      ...findingRows.value.map((f) => ({ type: 'findings', ...f }) as TimelineEntry),
+    ].sort((a, b) => entryTime(a) - entryTime(b))
+    for (const entry of rows) applyEntry(entry, { fromHistory: true })
+  }
+  if (demoMode.value?.runId !== dagTopology.value?.run?.run_id) dagTopology.value = null
+  if (demoMode.value?.currentRunWorkflowMode === 'recoverable_dag') {
+    scheduleDagTopologyRefresh(demoMode.value.runId)
+  }
+  const live = pendingLive
+  pendingLive = null
+  for (const entry of live) applyEntry(entry)
+  if (backfillAgain) {
+    backfillAgain = false
+    await backfill()
   }
 }
 
 function connect(apiBase: string) {
   if (source) return
-  source = new EventSource(`${apiBase}/api/events/stream`)
-  source.onopen = () => { connected.value = true }
-  source.onerror = () => { connected.value = false }
+  source = new EventSource(`${apiBase}/api/events/stream`, { withCredentials: true })
+  // Every open, not only the first: whatever happened while the stream was
+  // down is in the history, and nothing else would ever fetch it.
+  source.onopen = () => {
+    connected.value = true
+    backfill()
+  }
+  source.onerror = () => {
+    connected.value = false
+    // A refused stream (expired session) is closed for good by the browser.
+    // Try again: after a new sign-in it simply works.
+    if (source?.readyState === EventSource.CLOSED) {
+      source = null
+      setTimeout(() => connect(apiBase), 5000)
+    }
+  }
 
   const channels = ['audit_events', 'authority_decisions', 'credential_events', 'database_changes', 'delegations', 'findings'] as const
   for (const channel of channels) {
     source.addEventListener(channel, (evt: MessageEvent) => {
       try {
         const payload = JSON.parse(evt.data)
-        applyEntry({ type: channel, ...payload } as TimelineEntry)
+        const entry = { type: channel, ...payload } as TimelineEntry
+        if (pendingLive) pendingLive.push(entry)
+        else applyEntry(entry)
       } catch {
         // Malformed frame — skip rather than crash the whole stream handler.
       }
     })
   }
+
+  // A reset or profile switch, from this tab or any other client.
+  source.addEventListener('demo_runs', (evt: MessageEvent) => {
+    try {
+      if (JSON.parse(evt.data).status === 'running') backfill()
+    } catch {
+      // Malformed frame — skip.
+    }
+  })
+  source.addEventListener('agent_progress', (evt: MessageEvent) => {
+    try {
+      const p = JSON.parse(evt.data)
+      if (!CHAIN_ACTORS.includes(p.actor_id)) return
+      progress[p.actor_id as ChainActor] = { phase: p.phase, turn: p.turn, tool: p.tool, since: serverNow() }
+      lastActivityAt.value = serverNow()
+    } catch {
+      // Malformed frame — skip.
+    }
+  })
 
   // v2 (prompts/v2/02_06): dag_runs/dag_nodes/dag_node_attempts are the
   // generic table-mirror events (backend/src/events.js's own
@@ -481,6 +583,7 @@ function connect(apiBase: string) {
     source.addEventListener(channel, (evt: MessageEvent) => {
       try {
         const payload = JSON.parse(evt.data)
+        lastActivityAt.value = serverNow()
         scheduleDagTopologyRefresh(payload.run_id ?? dagTopology.value?.run?.run_id)
       } catch {
         // Malformed frame — skip.
@@ -494,7 +597,7 @@ export function useEventStream() {
 
   if (!initialized && import.meta.client) {
     initialized = true
-    backfill().finally(() => connect(config.public.apiBase))
+    connect(config.public.apiBase)
   }
 
   onScopeDispose(() => {
@@ -510,8 +613,42 @@ export function useEventStream() {
     ),
   )
 
-  const narrativeSteps = computed(() => deriveNarrative(timeline.value))
   const dagNarrativeSteps = computed(() => deriveDagNarrative(dagTopology.value))
+  // Overview tells whichever story the current run actually has.
+  const isDagRun = computed(() => !!dagTopology.value?.run)
+  const narrativeSteps = computed(() =>
+    isDagRun.value ? dagNarrativeSteps.value : deriveNarrative(timeline.value),
+  )
+  const chainStatus = computed<Record<ChainActor, AgentNodeStatus>>(() => {
+    if (!isDagRun.value) return nodeStatus
+    const of = (key: DagNodeKey): AgentNodeStatus => {
+      const status = dagTopology.value?.nodes.find((n) => n.node_key === key)?.status
+      if (status === 'running' || status === 'claimed') return 'acting'
+      if (status === 'completed') return 'done'
+      return status === 'failed' ? 'failed' : 'idle'
+    }
+    return { 'agent-a': of('triage'), 'agent-b': of('investigate'), 'agent-c': of('remediate') }
+  })
+
+  const now = useNow()
+  const run = computed<RunState>(() => {
+    const dag = dagTopology.value?.run
+    const startedAt = dag
+      ? new Date(dag.started_at ?? 0).getTime()
+      : chainRun.value?.startedAt ?? 0
+    if (!startedAt) return { status: 'idle', elapsedSeconds: 0 }
+    const ended = dag
+      ? dag.status === 'completed' || dag.status === 'failed' || dag.status === 'cancelled'
+        ? dag.status
+        : null
+      : chainRun.value?.outcome ?? null
+    const endedAt = dag ? new Date(dag.completed_at ?? 0).getTime() : chainRun.value?.endedAt ?? 0
+    const until = ended ? endedAt || lastActivityAt.value : now.value
+    const elapsedSeconds = Math.max(0, Math.round((until - startedAt) / 1000))
+    if (ended) return { status: ended === 'completed' ? 'completed' : 'failed', elapsedSeconds }
+    if (now.value - lastActivityAt.value > STALLED_AFTER_MS) return { status: 'stalled', elapsedSeconds }
+    return { status: 'running', elapsedSeconds }
+  })
 
   return {
     connected,
@@ -521,7 +658,10 @@ export function useEventStream() {
     demoMode,
     authorityMap,
     riskState,
-    nodeStatus,
+    nodeStatus: chainStatus,
+    progress,
+    run,
+    isDagRun,
     amplificationEventId,
     credentialLedger,
     narrativeSteps,

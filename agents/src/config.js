@@ -56,6 +56,8 @@ export const config = {
   ollama: {
     addr: optional("OLLAMA_ADDR", "http://factory-ollama:11434"),
     model: required("OLLAMA_MODEL"),
+    maxTokens: optionalInt("OLLAMA_MAX_TOKENS", 600),
+    numThread: optionalInt("OLLAMA_NUM_THREAD", 0), // 0: Ollama decides
   },
 
   maxIterations: optionalInt("AGENT_MAX_ITERATIONS", 15),

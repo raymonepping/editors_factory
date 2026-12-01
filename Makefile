@@ -20,7 +20,7 @@ check: ## Verify the Podman machine and Compose provider
 
 status: check ## Show Factory containers and the shared networks
 	@printf '\nFactory containers\n'
-	@podman ps -a --filter label=io.podman.compose.project --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+	@podman ps -a --filter 'name=^factory-' --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
 	@printf '\nShared networks\n'
 	@podman network inspect factory-vault-internal >/dev/null 2>&1 && echo 'factory-vault-internal: present' || echo 'factory-vault-internal: not created'
 	@podman network inspect factory-control >/dev/null 2>&1 && echo 'factory-control: present' || echo 'factory-control: not created'
@@ -89,10 +89,16 @@ infra-configure-vault: ## Apply terraform/vault-database (Database secrets engin
 		-var="postgres_password=$$POSTGRES_PASSWORD" \
 		-var="postgres_db=$$POSTGRES_DB"
 
+# Finished one-shot: removed only once everything above it succeeded, so a
+# failed start keeps the container and its logs. `rm` without -s never
+# touches a running container.
+IDENTITY_INIT_RM = ./scripts/compose.sh identity rm -f identity-secrets-init
+
 identity-up: ## Start OpenLDAP and Keycloak identity services
 	@./scripts/compose.sh identity config --quiet
 	@$(MAKE) --no-print-directory network
 	@./scripts/compose.sh identity up -d
+	@$(IDENTITY_INIT_RM)
 
 identity-down: ## Stop the identity stack
 	@./scripts/compose.sh identity down
@@ -105,6 +111,8 @@ identity-bootstrap: identity-up ## Run one-shot OpenLDAP seed and Keycloak realm
 	@./scripts/compose.sh identity --profile init run --rm keycloak-bootstrap
 	@chmod +x compose/identity/keycloak/verify_keycloak.sh
 	@./compose/identity/keycloak/verify_keycloak.sh
+	@# `run` above starts its dependencies again, the one-shot included.
+	@$(IDENTITY_INIT_RM)
 
 vault-up: ## Start the Vault HA cluster and bootstrap it (idempotent)
 	@./scripts/compose.sh vault config --quiet
@@ -139,15 +147,18 @@ vault-secrets-bootstrap: ## Seed Vault KV's agent tokens, JWT secret, CLI token,
 agents-secrets-sync: ## Sync .env's agent bearer tokens from Vault KV (agent containers stay Vault-blind)
 	@./scripts/agents-secrets-sync.sh
 
-ollama-up: ## Start Ollama and pull the configured model
-	@./scripts/compose.sh ollama config --quiet
-	@$(MAKE) --no-print-directory network
-	@./scripts/compose.sh ollama up -d
-	@if [ -x ./scripts/ollama-pull.sh ]; then \
-		./scripts/ollama-pull.sh; \
-	else \
-		echo "scripts/ollama-pull.sh not implemented yet (prompts/base_project/04_01_ollama_model_runtime.md) — container started, model not pulled."; \
-	fi
+# The container publishes the port a native Ollama listens on, so it must
+# stay down when OLLAMA_ADDR in .env points the agents somewhere else.
+ollama-up: ## Start Ollama and pull the configured model (skipped when OLLAMA_ADDR in .env points elsewhere)
+	@addr=$$(sed -n 's/^OLLAMA_ADDR=//p' .env | tail -1); \
+	case "$$addr" in \
+	""|*factory-ollama*) ;; \
+	*) echo "OLLAMA_ADDR=$$addr: using that Ollama, factory-ollama not started."; exit 0 ;; \
+	esac; \
+	./scripts/compose.sh ollama config --quiet && \
+	$(MAKE) --no-print-directory network && \
+	./scripts/compose.sh ollama up -d && \
+	./scripts/ollama-pull.sh
 
 ollama-down: ## Stop the ollama stack
 	@./scripts/compose.sh ollama down
@@ -190,7 +201,7 @@ CLI_AUTH_HEADER = -H "X-Factory-Cli-Token: $$(grep '^FACTORY_CLI_OPERATOR_TOKEN=
 
 reset: ## Restore PostgreSQL data, Vault leases, and demo/audit state to baseline
 	@echo "Resetting The Factory to baseline..."
-	@RUNID=$$(curl -fsS -m 5 "http://localhost:$(API_PORT)/api/demo/mode" 2>/dev/null \
+	@RUNID=$$(curl -fsS -m 5 $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/mode" 2>/dev/null \
 		| python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('runId') or '')" 2>/dev/null || true); \
 	if [ -n "$$RUNID" ] && [ "$$RUNID" != "None" ]; then \
 		echo "Verifying run $$RUNID against Vault's own audit log before its evidence is cleared..."; \
@@ -198,14 +209,12 @@ reset: ## Restore PostgreSQL data, Vault leases, and demo/audit state to baselin
 			echo "WARNING: audit cross-check did not pass cleanly for run $$RUNID (see output above) — resetting anyway."; \
 	fi
 	@if curl -fsS -m 10 -X POST $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/reset" >/dev/null 2>&1; then \
-		echo "Evidence tables + Vault leases reset (POST /api/demo/reset)."; \
+		echo "Evidence, Vault leases and the product/order catalog reset (POST /api/demo/reset)."; \
 	else \
 		echo "Could not reach the backend's /api/demo/reset endpoint."; \
 		echo "This is expected until prompts/backend/01_01_orchestrator_api.md is running."; \
 		exit 1; \
 	fi
-	@$(MAKE) --no-print-directory infra-seed
-	@echo "Product/order catalog reset (make infra-seed)."
 
 demo-bad: ## Trigger the demo prompt against the BAD (overprivileged) profile
 	@curl -fsS -m 5 -X PUT $(CLI_AUTH_HEADER) "http://localhost:$(API_PORT)/api/demo/mode" \
@@ -265,9 +274,9 @@ demo-v2-bad: ## Run the v2 Recoverable Micro-DAG in BAD mode (broad standing rol
 	@echo
 	@echo "v2 BAD run started — watch it at http://localhost:3000/dag"
 
-test-mandate: ## Harmful changes within a granted permission: mandate, PostgreSQL, Control Group exception, Agent D (pauses the LLM agents)
+test-mandate: ## Harmful changes within a granted permission (mandate, PostgreSQL, Control Group, Agent D) and reset (pauses the LLM agents)
 	@podman stop factory-agent-a factory-agent-b factory-agent-c >/dev/null
-	@cd backend && node --test --test-concurrency=1 test/mandate-scope.test.js; status=$$?; \
+	@cd backend && node --test --test-concurrency=1 test/mandate-scope.test.js test/reset.test.js; status=$$?; \
 		podman start factory-agent-a factory-agent-b factory-agent-c >/dev/null; exit $$status
 
 test-v2-e2e: ## Run the v2 recoverable-DAG acceptance suite (backend/test/v2-dag-acceptance.test.js) against the live stack

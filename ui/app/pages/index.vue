@@ -5,6 +5,7 @@
 // Records, the full Credential Ledger, the full Event Timeline, and
 // Agent D's full detail moved to their own sections, reachable from the
 // sidebar in the shared `dashboard` layout.
+import { apiErrorMessage } from '~/composables/useDemoApi'
 import type { Profile } from '~/types/factory'
 
 definePageMeta({ layout: 'dashboard' })
@@ -15,6 +16,9 @@ const {
   demoMode,
   authorityMap,
   nodeStatus,
+  progress,
+  run,
+  isDagRun,
   amplificationEventId,
   narrativeSteps,
   refreshAuthority,
@@ -25,33 +29,41 @@ const {
 
 const { setDemoMode, resetDemo, runDemo, FIXED_TRIGGER_PROMPT } = useDemoApi()
 
-const running = ref(false)
-const switching = ref(false)
+const { canOperate } = useSession()
+const busy = ref(false)
+const error = ref<string | null>(null)
 
-async function onProfileChange(profile: Profile) {
-  switching.value = true
+async function attempt(action: () => Promise<void>, fallback: string) {
+  busy.value = true
+  error.value = null
   try {
-    const mode = await setDemoMode(profile)
-    setDemoModeLocal(mode)
+    await action()
+  } catch (err) {
+    error.value = apiErrorMessage(err, fallback)
+  } finally {
+    busy.value = false
+  }
+}
+
+function onProfileChange(profile: Profile) {
+  return attempt(async () => {
+    setDemoModeLocal(await setDemoMode(profile))
     await refreshAuthority()
-  } finally {
-    switching.value = false
-  }
+  }, 'Could not switch the profile.')
 }
 
-async function onRun() {
-  running.value = true
-  try {
+function onRun() {
+  return attempt(async () => {
     await runDemo(FIXED_TRIGGER_PROMPT)
-  } finally {
-    running.value = false
-  }
+  }, 'Could not start the run.')
 }
 
-async function onReset() {
-  resetLocalState()
-  await resetDemo()
-  await Promise.all([refreshFactoryState(), refreshAuthority()])
+function onReset() {
+  return attempt(async () => {
+    await resetDemo()
+    resetLocalState()
+    await Promise.all([refreshFactoryState(), refreshAuthority()])
+  }, 'Could not reset the factory.')
 }
 </script>
 
@@ -60,14 +72,16 @@ async function onReset() {
     <HumanRequest
       :prompt="FIXED_TRIGGER_PROMPT"
       :profile="demoMode?.profile ?? null"
-      :running="running"
-      :switching="switching"
+      :run="run"
+      :busy="busy"
+      :can-operate="canOperate"
+      :error="error"
       @run="onRun"
       @reset="onReset"
       @update:profile="onProfileChange"
     />
 
-    <AgentChain :nodes="nodeStatus" />
+    <AgentChain :nodes="nodeStatus" :progress="progress" />
 
     <NarrativeStory :steps="narrativeSteps" />
 
@@ -75,7 +89,10 @@ async function onReset() {
 
     <AuthorityPanel :authority="authorityMap" :amplified="!!amplificationEventId" />
 
-    <p v-if="!timeline.length" class="overview-hint">
+    <p v-if="isDagRun" class="overview-hint">
+      This run uses the recoverable micro-DAG: its attempts and retries are on <NuxtLink to="/dag">Micro-DAG</NuxtLink>.
+    </p>
+    <p v-else-if="!timeline.length" class="overview-hint">
       Press Run to start a live BAD or GOOD journey — Records, Credentials, Timeline, and Discovery detail live in the sidebar.
     </p>
   </div>

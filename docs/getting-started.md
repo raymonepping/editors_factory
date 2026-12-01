@@ -206,7 +206,7 @@ This starts the identity stack — including `identity-secrets-init`, a
 one-shot container that authenticates with the `identity-secrets`
 AppRole and renders OpenLDAP's admin password, Keycloak's admin
 password, and the OIDC client secret from Vault KV onto a shared volume
-before OpenLDAP/Keycloak start — then runs one-shot LDAP seed and
+before OpenLDAP/Keycloak start, and that is removed once the stack is up — then runs one-shot LDAP seed and
 Keycloak realm-import containers, then verifies the result. It
 provisions the demo accounts defined in `compose/identity/ldap/bootstrap.ldif`,
 including operator and viewer roles, and configures the `factory-api`
@@ -237,8 +237,9 @@ make up
 Verify the public surfaces:
 
 ```sh
+CLI_TOKEN=$(grep '^FACTORY_CLI_OPERATOR_TOKEN=' .env | cut -d= -f2-)
 curl -fsS http://localhost:3001/api/health | jq
-curl -fsS http://localhost:3001/api/demo/mode | jq
+curl -fsS -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/demo/mode | jq
 curl -fsS http://localhost:11434/api/tags | jq
 ```
 

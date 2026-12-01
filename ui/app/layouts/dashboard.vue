@@ -6,8 +6,6 @@
 // (useEventStream's own module-level singleton already survives Nuxt
 // client-side route changes on its own — this layout just avoids
 // re-creating the chrome around it).
-import type { UserSession } from '~/composables/useDemoApi'
-
 const { connected, riskState, credentialLedger, timeline } = useEventStream()
 const { getMe, logout } = useDemoApi()
 
@@ -15,7 +13,7 @@ const { getMe, logout } = useDemoApi()
 // e.g. to redirect if it's visited directly while Agent D visibility is
 // off — the layout alone can't see a route-level guard on its own page.
 const showAgentD = useState('show-agent-d', () => true)
-const session = ref<UserSession | null>(null)
+const { session } = useSession()
 const sidebarOpen = ref(false)
 
 onMounted(async () => {

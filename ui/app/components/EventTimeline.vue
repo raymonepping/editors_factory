@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { entryKey, entryTime } from '~/composables/useEventStream'
 import type { TimelineEntry } from '~/types/factory'
 
 const props = withDefaults(
@@ -48,14 +49,8 @@ function resultOf(e: TimelineEntry): { text: string; tone: 'ok' | 'deny' | 'crit
   return { text: '—', tone: 'neutral' }
 }
 
-function keyOf(e: TimelineEntry, i: number): string {
-  const id = (e as any).event_id ?? (e as any).decision_id ?? (e as any).credential_event_id
-    ?? (e as any).change_id ?? (e as any).delegation_id ?? (e as any).finding_id
-  return id ?? `${e.type}-${i}`
-}
-
 function timeOf(e: TimelineEntry): string {
-  const ts = (e as any).timestamp ?? (e as any).created_at ?? (e as any).issued_at
+  const ts = entryTime(e)
   return ts ? new Date(ts).toLocaleTimeString(undefined, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'
 }
 </script>
@@ -71,7 +66,7 @@ function timeOf(e: TimelineEntry): string {
           <tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Result</th></tr>
         </thead>
         <tbody>
-          <tr v-for="(entry, i) in rows" :key="keyOf(entry, i)" :class="{ 'is-newest': i === 0 }">
+          <tr v-for="(entry, i) in rows" :key="entryKey(entry)" :class="{ 'is-newest': i === 0 }">
             <td class="mono col-time">{{ timeOf(entry) }}</td>
             <td class="col-actor">{{ actorOf(entry) }}</td>
             <td class="col-action mono">{{ actionOf(entry) }}</td>

@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The evidence, state, authority and demo-setting reads needed no login, any origin was allowed to read them with the user's session, and `/api/health` named the database login and lease. They now need a session or the CLI token, CORS allows only the dashboard, other origins cannot send commands, and health returns only its status.
+- A second, different mutation inside one v2 attempt was answered from the first one's cache: 200, never executed, never authorized, absent from the evidence. The attempt idempotency key now includes the call itself.
+
 ### Added
 
+- `OLLAMA_ADDR` in `.env` points the agents at another Ollama, such as a native one on the Mac; `make up` then leaves the container down.
+- Compare page (`/compare`, `GET /api/demo/compare`): the latest finished BAD and GOOD run side by side, from recorded evidence. Those runs now survive a reset.
+- Live run state in the dashboard: elapsed time, finished/failed/stalled, and each agent's current step (`agent_progress`). The end of a run is a recorded `task.completed` or `task.failed` event.
+- SSE replay: a client that reconnects with `Last-Event-ID` receives what it missed, so an agent no longer loses its task to a dropped connection.
+- `factory_reset_catalog()` (migration 014): every reset path restores the catalog. `factory-backend-role` gains `EXECUTE` on it and nothing else; see `docs/security-model.md`.
 - **Credential mandates** (`backend/src/mandate.js`, `migrations/013_credential_mandates.sql`): a GOOD credential may now change only the orders and status transitions its task justifies (`inconsistent -> quarantined` for the task's inconsistent orders), enforced by the backend and again by PostgreSQL (`set_order_status` checks `credential_mandates` for members of `factory_bound_corrector`). Out-of-mandate changes return `403 outside_mandate`; a human can authorize one through the existing Vault Control Group (`POST /api/credentials` with `exception`). Agent D gains D-009 (status change outside the standard remediation) and D-010 (out-of-mandate change refused). Before this, a legitimately-issued GOOD credential could set any order to any status — proven live, and answered to a reader of Part I. `make test-mandate` (11 live checks). See `security/authority-model.md` "Mandate".
 - `vault-admin` Vault policy and `scripts/vault-admin-bootstrap.sh` (`prompts/improvements/01_06_vault_root_token_elimination.md`): a single, narrowly-scoped, periodic (30-day) token that replaces the cluster root token for every routine Vault operation. Homed in the root namespace, reaching into `factory` via namespace-prefixed policy paths (one token, not two), covering exactly `terraform apply` for `vault-platform` (after its first, root-required run), `vault-sentinel`, and `vault-database`, plus `scripts/vault-check-entitlement.sh`. Every path — and whether it needed `sudo` — was verified live against the running cluster rather than assumed; only mounting an auth backend did. `make vault-admin-bootstrap` mints or confirms it.
 
@@ -17,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Agents ask Ollama for 7 threads (`OLLAMA_NUM_THREAD`): its default of 12 was throttled by the container's 8-CPU limit. Measured 11 tokens/s before, 41-45 after. Ollama's prompt cache is capped at 2 GiB, because its 8 GiB default let the kernel kill the model mid-run.
+- Agents cap a model turn at 600 tokens; Ollama's context is 8192 tokens (a larger prompt is a 400 error, not a truncation).
+- Agent D records a finding before narrating it, instead of after.
+- Micro-DAG page: Reset on the page, controls folded while a run is active, "Reset and start" when the current run cannot be started, and Retry is no longer a button inside a button. Viewers see disabled controls instead of failing ones.
+- `make identity-up` and `make identity-bootstrap` remove the finished `factory-identity-secrets-init` container after they succeed.
 - `scripts/compose.sh` uses the `docker-compose` provider instead of `podman-compose`: podman-compose turns `depends_on` into hard `--requires` links, so a finished one-shot container (`identity-secrets-init`) could never be removed while its dependents existed. Container, volume and network names are unchanged (every service sets `container_name`).
 - `backend/test/v2-dag-acceptance.test.js`: the retry test mutates an order from the credential's own mandate (it used to quarantine order 1, a fulfilled order no task covers — the exact change the mandate now refuses), and the insert/delete-product suite sets the BAD profile explicitly instead of relying on ambient state.
 - `docs/getting-started.md`, `docs/demo-guide.md`, `docs/architecture.md`, `docs/operations.md`, `docs/project-history.md`, and `README.md` updated to describe the Keycloak/OpenLDAP identity stack (sign-in requirement, `make identity-bootstrap`, `FACTORY_CLI_OPERATOR_TOKEN`) and the new dashboard navigation, none of which were previously documented.
@@ -28,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ui`'s explicit top-level `vue-router` dependency (`^4.5.1`). Nuxt 4.5 bundles its own `vue-router@5.x` internally and the app itself only ever used Nuxt's auto-imported `useRoute`/`useRouter`; the redundant explicit v4 dependency was the direct cause of `npm --prefix ui run typecheck` crashing outright (see Fixed).
 
 ### Fixed
+
+- An agent task that timed out kept running: the loop went on calling the model and its tools, its credential kept being renewed, and it could still delegate. A timeout, turn limit, model error or reset now stops the work and revokes the credential; a crashed agent's credential is revoked at the task deadline.
+- GOOD runs stranded on an approval with nothing to decide: Corrector asked for an "exception" that its standard mandate already allows, and the API routed it to a human. Such a request now gets the normal credential, with no added authority; a real exception still needs a human and no longer blocks the task's own changes.
+- The micro-DAG's `verify` reported success unconditionally, so a run that repaired nothing finished as completed. It now fails while orders are inconsistent, and `remediate` can then be retried on a fresh credential.
+- `make status` listed no containers since the move to docker-compose.
+- The browser tab kept the old gold icon: the icon URL is versioned now.
+- A reset from the dashboard or `make demo-v2-*` left the catalog as the previous run had changed it.
+- Run re-enabled while a run was in progress, failures on Overview were invisible, and Overview said "No run yet" after a v2 run.
 
 - `vault-agent` heals a silently dead token on its own: its entrypoint runs a watchdog that restarts the agent after 3 consecutive rejections of its token by Vault (outages are not counted). Proven live: 64 s from a revoked token to `vault ok, db ok`, no recreate (CLAUDE.md gotcha #9).
 - `vault-rotator` now decides on Vault's own answer: it looks up the current secret-id and rotates when it is invalid or below 1/3 of its real lifetime (it used to rotate at a fixed 60 days, which could never catch the 7-day cap), issues exactly one secret-id per rotation (it used to issue two, leaving a valid orphan each time), destroys the replaced one, and warns if Vault issues a shorter life than the role declares. `make vault-up` starts it; `approle-rotator` policy gained `secret-id/lookup` and `secret-id-accessor/destroy`.

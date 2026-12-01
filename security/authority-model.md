@@ -143,7 +143,9 @@ Vault-issued PostgreSQL login at issuance (`backend/src/mandate.js`,
   function cannot change. Bypassing the backend doesn't help.
 - **Exceptions are human decisions.** Anything else (another order,
   another outcome) needs a credential requested with
-  `exception: { orderId, toStatus, reason }`. It goes through the same
+  `exception: { orderId, toStatus, reason }`. A requested exception the
+  standard mandate already allows is not one: it gets the normal credential,
+  with nothing added. A real one is decided by a human. It goes through the same
   Vault Control Group as a second credential: Vault withholds it until a
   member of `control-group-approvers` authorizes it, and the approved
   row is recorded with `granted_via = control_group`.

@@ -43,6 +43,7 @@ const items = computed<SidebarItem[]>(() => {
   const base: SidebarItem[] = [
     { to: '/', label: 'Overview', exact: true },
     { to: '/dag', label: 'Micro-DAG' },
+    { to: '/compare', label: 'Compare' },
     { to: '/records', label: 'Records' },
     { to: '/credentials', label: 'Credentials', badge: credentialBadge.value },
     { to: '/timeline', label: 'Timeline', count: props.eventCount },

@@ -43,6 +43,7 @@ services:
       POSTGRES_PORT: "5432"
       POSTGRES_DB: "${POSTGRES_DB}"
       DEMO_PROFILE: "${DEMO_PROFILE}"
+      AGENT_TASK_TIMEOUT_MS: "${AGENT_TASK_TIMEOUT_MS:-300000}"
       # prompts/improvements/01_07_vault_kv_secrets_migration.md: the
       # per-agent bearer tokens, the JWT signing secret, the CLI operator
       # token, and the OIDC client secret are no longer passed in here —

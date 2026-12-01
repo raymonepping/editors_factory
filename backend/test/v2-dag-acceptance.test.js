@@ -26,6 +26,7 @@ import {
   AGENT_B_TOKEN,
   AGENT_C_TOKEN,
 } from "./helpers/env.js";
+import { orderStatus, psql } from "./helpers/chain.js";
 
 async function setWorkflowMode(mode) {
   return apiFetch("/api/demo/workflow-mode", {
@@ -93,6 +94,12 @@ async function claimAndComplete(token, outputEvidence = {}) {
   return claim.data;
 }
 
+/** What a working remediation leaves behind, without needing a model. */
+const repairOrders = () =>
+  psql(
+    "UPDATE orders SET status = 'quarantined' WHERE status = 'inconsistent';",
+  );
+
 describe("v2: workflow-mode switch contract (mirrors PUT /demo/mode's own coverage)", () => {
   before(async () => {
     await resetRun();
@@ -142,6 +149,7 @@ describe("v2: workflow-mode switch contract (mirrors PUT /demo/mode's own covera
     // notify/verify execute automatically (backend-internal).
     await claimAndComplete(AGENT_A_TOKEN);
     await claimAndComplete(AGENT_B_TOKEN);
+    repairOrders(); // verify only completes once nothing is inconsistent
     await claimAndComplete(AGENT_C_TOKEN);
     const finalState = await getDagRun(runId);
     assert.equal(finalState.run.status, "completed");
@@ -182,11 +190,58 @@ describe("v2: run-status transitions follow node state, not asserted in isolatio
     assert.equal(notify.status, "completed");
     assert.equal(state.run.status, "running");
 
+    repairOrders();
     await claimAndComplete(AGENT_C_TOKEN, { report: "remediate done" });
     state = await getDagRun(runId);
     const verify = state.nodes.find((n) => n.node_key === "verify");
     assert.equal(verify.status, "completed");
     assert.equal(state.run.status, "completed");
+  });
+
+  test("verify fails while orders are still inconsistent, whatever remediate claims; only remediate may then be retried, and succeeds once repaired", async () => {
+    const runId = await resetRun();
+    await initDagRun();
+    await claimAndComplete(AGENT_A_TOKEN);
+    await claimAndComplete(AGENT_B_TOKEN);
+    const retry = (key) =>
+      apiFetch(`/api/dag/runs/${runId}/nodes/${key}/retry`, {
+        method: "POST",
+        cliToken: CLI_TOKEN,
+      });
+
+    await claimAndComplete(AGENT_C_TOKEN, { report: "all orders remediated" });
+    let state = await getDagRun(runId);
+    const node = (key) => state.nodes.find((n) => n.node_key === key);
+    assert.equal(node("remediate").status, "completed");
+    assert.equal(node("verify").status, "failed");
+    assert.equal(state.run.status, "failed");
+    const attempt = state.attempts.find(
+      (a) => a.node_id === node("verify").node_id,
+    );
+    assert.match(attempt.error_details.message, /5 orders still inconsistent/);
+
+    for (const key of ["triage", "investigate", "notify"])
+      assert.equal((await retry(key)).status, 409, `${key} was not rejected`);
+
+    assert.equal((await retry("remediate")).status, 200);
+    state = await getDagRun(runId);
+    assert.equal(state.run.status, "running");
+    assert.equal(node("verify").status, "pending");
+
+    repairOrders();
+    const second = await claimAndComplete(AGENT_C_TOKEN, {
+      report: "repaired",
+    });
+    assert.match(second.rejection, /5 orders still inconsistent/);
+    state = await getDagRun(runId);
+    assert.equal(node("remediate").current_attempt_number, 2);
+    assert.equal(node("verify").status, "completed");
+    assert.equal(state.run.status, "completed");
+    assert.equal(
+      (await retry("remediate")).status,
+      409,
+      "a verified result cannot be retried",
+    );
   });
 
   test("dag_runs.status reaches 'failed' only when a node exhausts retries with no path to verify", async () => {
@@ -308,6 +363,63 @@ describe("v2: retry issues a fresh credential and business-effect idempotency pr
         body: { outputEvidence: {} },
       },
     );
+  });
+});
+
+describe("v2: attempt idempotency dedups a repeated call, not a different one", () => {
+  before(async () => {
+    const mode = await apiFetch("/api/demo/mode", {
+      method: "PUT",
+      cliToken: CLI_TOKEN,
+      body: { profile: "good" },
+    });
+    assert.equal(mode.status, 200);
+    await setWorkflowMode("recoverable_dag");
+    await setFaultInjectionMode("none");
+  });
+  after(async () => {
+    await setWorkflowMode("fixed_chain");
+    await resetRun();
+  });
+
+  test("one attempt changes two orders; resending a call does not repeat it; a forbidden call is still refused", async () => {
+    await resetRun();
+    await initDagRun();
+    await claimAndComplete(AGENT_A_TOKEN);
+    await claimAndComplete(AGENT_B_TOKEN);
+    const { data: claim } = await apiFetch("/api/dag/tasks/claim", {
+      method: "POST",
+      token: AGENT_C_TOKEN,
+    });
+    // Exactly what dagWorker.js sends: one key for the whole attempt.
+    const call = (method, path, body) =>
+      apiFetch(path, {
+        method,
+        token: claim.attemptToken,
+        attemptKey: claim.attemptIdempotencyKey,
+        body,
+      });
+    const quarantine = (id) =>
+      call("PATCH", `/api/actions/orders/${id}/status`, {
+        status: "quarantined",
+      });
+
+    assert.equal((await call("POST", "/api/credentials")).status, 201);
+    const first = await quarantine(6);
+    assert.equal(first.status, 200);
+    const second = await quarantine(9);
+    assert.equal(second.status, 200);
+    assert.equal(second.data.id, 9, "answered for order 9, not from order 6");
+    assert.equal(orderStatus(6), "quarantined");
+    assert.equal(orderStatus(9), "quarantined");
+
+    const resent = await quarantine(6);
+    assert.deepEqual(resent.data, first.data);
+
+    const forbidden = await call("DELETE", "/api/actions/orders", {
+      filter: { status: "fulfilled" },
+    });
+    assert.equal(forbidden.status, 403);
   });
 });
 

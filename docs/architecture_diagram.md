@@ -190,8 +190,8 @@ flowchart TB
     TRIAGE["triage<br/>Agent A"]
     INVEST["investigate<br/>Agent B"]
     REMED["remediate<br/>Agent C"]
-    NOTIFY["notify<br/>Agent B"]
-    VERIFY["verify<br/>Agent B"]
+    NOTIFY["notify<br/>backend"]
+    VERIFY["verify<br/>backend"]
     TRIAGE --> INVEST
     INVEST --> REMED
     INVEST --> NOTIFY

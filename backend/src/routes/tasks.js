@@ -132,13 +132,28 @@ tasksRouter.post(
           error: "token is not bound to the task named in the URL",
         });
       }
+      const outcome = req.body?.outcome === "failed" ? "failed" : "completed";
       const task = state.completeTask(req.params.taskId);
       if (!task) {
         return res.status(404).json({ error: "not found" });
       }
       if (req.actorId === "agent-c") {
-        await cleanupTaskCredentials(req.params.taskId, "task_completed");
+        await cleanupTaskCredentials(req.params.taskId, `task_${outcome}`);
       }
+      // The run's own end marker: the dashboard's run state and the
+      // Compare page's duration both read it.
+      await audit.recordAuditEvent({
+        runId: req.runId,
+        traceId: task.traceId,
+        taskId: task.taskId,
+        parentTaskId: task.parentTaskId,
+        actorId: req.actorId,
+        delegatedBy: task.delegatedBy,
+        delegationDepth: task.delegationDepth,
+        action: `task.${outcome}`,
+        result: "ALLOW",
+        target: req.actorId,
+      });
       res.json({ completed: true, taskId: req.params.taskId });
     } catch (err) {
       next(err);

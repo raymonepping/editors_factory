@@ -165,8 +165,11 @@ resource "vault_database_secret_backend_role" "factory_backend_role" {
   # ON ALL TABLES IN SCHEMA public` alone covers reads (which is why
   # GET /api/dag/runs/:id worked before this), but writes need the
   # table named here explicitly, same as every other evidence table.
+  #
+  # EXECUTE on factory_reset_catalog (migration 014) is the only way this
+  # role can change the catalog: it can restore the seed, nothing else.
   creation_statements = [
-    "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';\nGRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{{name}}\";\nGRANT INSERT, UPDATE, DELETE ON demo_runs, audit_events, delegations, authority_decisions, credential_events, database_changes, findings, sessions, dag_runs, dag_nodes, dag_edges, dag_node_attempts, dag_business_effects, credential_mandates TO \"{{name}}\";\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO \"{{name}}\";",
+    "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';\nGRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{{name}}\";\nGRANT INSERT, UPDATE, DELETE ON demo_runs, audit_events, delegations, authority_decisions, credential_events, database_changes, findings, sessions, dag_runs, dag_nodes, dag_edges, dag_node_attempts, dag_business_effects, credential_mandates TO \"{{name}}\";\nGRANT EXECUTE ON FUNCTION factory_reset_catalog() TO \"{{name}}\";\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO \"{{name}}\";",
   ]
 
   revocation_statements = [

@@ -37,6 +37,15 @@ x-agent-common: &agent-common
   tmpfs: [/tmp]
   environment: &agent-common-env
     OLLAMA_MODEL: "${OLLAMA_MODEL}"
+    # Where the model runs. Default: the factory-ollama container. For Ollama
+    # on the Mac: OLLAMA_ADDR=http://host.containers.internal:11434 and
+    # OLLAMA_NUM_THREAD=0 in .env (docs/operations.md).
+    OLLAMA_ADDR: "${OLLAMA_ADDR:-http://factory-ollama:11434}"
+    # Below compose/ollama's 8-CPU limit on purpose. Ollama sees every vCPU
+    # of the Podman machine (12) and starts that many threads, which the
+    # limit then throttles: measured 11 tokens/s at the default against
+    # 41-45 with 7 threads (4 rounds each of 5 to 8).
+    OLLAMA_NUM_THREAD: "${OLLAMA_NUM_THREAD:-7}"
     AGENT_MAX_ITERATIONS: "${AGENT_MAX_ITERATIONS:-15}"
     AGENT_TASK_TIMEOUT_MS: "${AGENT_TASK_TIMEOUT_MS:-300000}"
   healthcheck:

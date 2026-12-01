@@ -31,6 +31,8 @@ export async function endRun(runId, status) {
     `UPDATE demo_runs SET status = $2, ended_at = now()${status === "reset" ? ", reset_at = now()" : ""} WHERE run_id = $1`,
     [runId, status],
   );
+  // Agents stop whatever they are doing for this run; dashboards refresh.
+  publishEvent("demo_runs", { run_id: runId, status });
 }
 
 export async function getActiveRun() {
@@ -232,4 +234,14 @@ export async function recordFinding({
   );
   publishEvent("findings", rows[0]);
   return rows[0];
+}
+
+/** Adds Agent D's narration to a finding it already recorded. */
+export async function setFindingDetail(findingId, actorId, detail) {
+  const { rows } = await getPool().query(
+    `UPDATE findings SET detail = $3 WHERE finding_id = $1 AND actor_id = $2 RETURNING *`,
+    [findingId, actorId, detail],
+  );
+  if (rows[0]) publishEvent("findings", rows[0]);
+  return rows[0] || null;
 }

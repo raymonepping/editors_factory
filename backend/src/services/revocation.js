@@ -10,6 +10,7 @@ import * as state from "../state.js";
 import { getPool } from "../db.js";
 import { publishEvent } from "../events.js";
 import { withDagSpan } from "../tracing.js";
+import { config } from "../config.js";
 
 /**
  * Revokes an explicit lease by leaseId, updates evidence records,
@@ -71,10 +72,18 @@ export async function cleanupTaskCredentials(taskId, reason = "task_cleanup") {
  */
 export function startCredentialRenewal({ leaseId, ttlSeconds, tokenAccessor }) {
   const intervalMs = Math.max(5, Math.floor(ttlSeconds / 2)) * 1000;
+  const startedAt = Date.now();
   const timer = setInterval(async () => {
     const active = state.getActiveAgentCCredential();
     if (!active || active.leaseId !== leaseId) {
       clearInterval(timer);
+      return;
+    }
+    // An agent that crashed cannot report its own failure. No task lives
+    // longer than the agents' own timeout, so past it nobody is left to
+    // use this credential: revoke instead of renewing.
+    if (Date.now() - startedAt > config.agentTaskTimeoutMs) {
+      await cleanupTaskCredentials(active.taskId, "task_deadline_exceeded");
       return;
     }
     try {

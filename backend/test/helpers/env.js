@@ -33,15 +33,17 @@ export const API_BASE = `http://localhost:${rootEnv.API_PORT || "3001"}`;
 export const AGENT_A_TOKEN = rootEnv.AGENT_A_TOKEN;
 export const AGENT_B_TOKEN = rootEnv.AGENT_B_TOKEN;
 export const AGENT_C_TOKEN = rootEnv.AGENT_C_TOKEN;
+export const AGENT_D_TOKEN = rootEnv.AGENT_D_TOKEN;
 export const CLI_TOKEN = rootEnv.FACTORY_CLI_OPERATOR_TOKEN;
 
 export async function apiFetch(
   path,
-  { method = "GET", token, cliToken, body } = {},
+  { method = "GET", token, cliToken, body, attemptKey } = {},
 ) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (cliToken) headers["X-Factory-Cli-Token"] = cliToken;
+  if (attemptKey) headers["X-Attempt-Idempotency-Key"] = attemptKey;
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers,

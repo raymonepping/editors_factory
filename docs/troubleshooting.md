@@ -61,7 +61,7 @@ The bounded role calls `set_order_status`; it does not rely on a column-level gr
 
 ## Reset fails
 
-`make reset` needs both the API and PostgreSQL. It first calls the API to revoke leases and clear evidence, then applies the host-side seed file.
+`make reset` needs the API, PostgreSQL and migration 014 (`make infra-migrate`, then `make infra-configure-vault` so the backend role may execute `factory_reset_catalog()`).
 
 ```sh
 make api-up
@@ -69,7 +69,7 @@ make infra-up
 make reset
 ```
 
-Calling `POST /api/demo/reset` alone does not restore products, orders, inventory, suppliers, or order items.
+A reset fails as a whole if the catalog cannot be restored. A credential issued before `make infra-configure-vault` lacks the grant: recreate `factory-api` to get a new one.
 
 ## Agents time out or loop
 
@@ -81,14 +81,15 @@ make ollama-logs
 make agents-logs
 ```
 
-The defaults, 15 iterations and 300 seconds per task, reflect observed behavior of `qwen3:4b-instruct`. Raising them can hide a model or prompt problem and make a live demo stall longer. Diagnose the failed tool sequence before changing the limits.
+The defaults, 15 iterations, 300 seconds per task, 600 output tokens per turn (`OLLAMA_MAX_TOKENS`) and an 8192-token context (`OLLAMA_CONTEXT_LENGTH`), reflect observed behavior of `qwen3:4b-instruct` on CPU. Ollama rejects a prompt larger than the context with a 400 error. Raising the limits can hide a model or prompt problem and make a live demo stall longer. Diagnose the failed tool sequence before changing them.
 
 ## Dashboard does not update
 
 Test the event stream directly:
 
 ```sh
-curl -N http://localhost:3001/api/events/stream
+CLI_TOKEN=$(grep '^FACTORY_CLI_OPERATOR_TOKEN=' .env | cut -d= -f2-)
+curl -N -H "X-Factory-Cli-Token: $CLI_TOKEN" http://localhost:3001/api/events/stream
 ```
 
 Then inspect UI and API logs. The dashboard loads historical evidence first and appends live server-sent events. A browser reload should therefore retain the current run's timeline.
