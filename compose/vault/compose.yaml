@@ -41,7 +41,6 @@ services:
       - vault-s-data:/vault/file
       - vault-s-audit:/vault/audit
       - ../../vault-s/config-s.hcl:/vault/config/config.hcl:ro
-      - ../../vault-s/config/vault_v2.hclic:/vault/config/vault_v2.hclic:ro
       - ../../vault-tls:/vault/config/tls:ro
       - ../../scripts/vault-server.sh:/factory/vault-server.sh:ro
 
@@ -54,7 +53,6 @@ services:
       - vault-1-data:/vault/file
       - vault-1-audit:/vault/audit
       - ../../vault-1/config.hcl:/vault/config/config.hcl:ro
-      - ../../vault-s/config/vault_v2.hclic:/vault/config/vault_v2.hclic:ro
       - ../../vault-tls:/vault/config/tls:ro
       - ../../scripts/vault-server.sh:/factory/vault-server.sh:ro
       - ../../.secrets/vault/transit-token:/run/secrets/transit-token:ro
@@ -71,7 +69,6 @@ services:
       - vault-2-data:/vault/file
       - vault-2-audit:/vault/audit
       - ../../vault-2/config-2.hcl:/vault/config/config.hcl:ro
-      - ../../vault-s/config/vault_v2.hclic:/vault/config/vault_v2.hclic:ro
       - ../../vault-tls:/vault/config/tls:ro
       - ../../scripts/vault-server.sh:/factory/vault-server.sh:ro
       - ../../.secrets/vault/transit-token:/run/secrets/transit-token:ro
@@ -88,7 +85,6 @@ services:
       - vault-3-data:/vault/file
       - vault-3-audit:/vault/audit
       - ../../vault-3/config-3.hcl:/vault/config/config.hcl:ro
-      - ../../vault-s/config/vault_v2.hclic:/vault/config/vault_v2.hclic:ro
       - ../../vault-tls:/vault/config/tls:ro
       - ../../scripts/vault-server.sh:/factory/vault-server.sh:ro
       - ../../.secrets/vault/transit-token:/run/secrets/transit-token:ro

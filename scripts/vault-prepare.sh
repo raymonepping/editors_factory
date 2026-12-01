@@ -7,12 +7,12 @@ for tool in openssl vault jq; do command -v "$tool" >/dev/null || {
   echo "Missing command: $tool" >&2
   exit 1
 }; done
-for license in vault_v2.hclic vault_v2_ent.hclic; do
-  test -s "vault-s/config/$license" || {
-    echo "Missing license: vault-s/config/$license" >&2
-    exit 1
-  }
-done
+case "$(sed -n 's/^VAULT_LICENSE=//p' .env 2>/dev/null | tail -1)" in
+'' | '<'*)
+  echo "No Vault Enterprise licence: set VAULT_LICENSE in .env." >&2
+  exit 1
+  ;;
+esac
 mkdir -p .secrets/vault vault-tls
 chmod 700 .secrets .secrets/vault vault-tls
 
@@ -39,5 +39,12 @@ else
     -CAkey .secrets/vault/ca.key -CAcreateserial \
     -extfile scripts/vault-tls.cnf -out vault-tls/vault.crt 2>/dev/null
 fi
-chmod 600 vault-tls/vault.key vault-s/config/*.hclic
-echo 'Factory licenses and TLS are ready. No reference data or credentials were imported.'
+# The v3 path's own token issuer: Terraform registers the public half, Vault KV
+# keeps the private one (vault-secrets-bootstrap.sh).
+key=.secrets/vault/v3-jwt-signing-key
+if [ ! -e "$key.pem" ] && [ ! -e "$key.pub.pem" ]; then
+  openssl genrsa -out "$key.pem" 2048 2>/dev/null
+  openssl rsa -in "$key.pem" -pubout -out "$key.pub.pem" 2>/dev/null
+fi
+chmod 600 vault-tls/vault.key
+echo 'Factory TLS and signing key are ready. No reference data or credentials were imported.'

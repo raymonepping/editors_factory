@@ -6,7 +6,7 @@ STACKS       := vault infra identity ollama api agents ui
 PROJECT_ROOT := $(shell pwd)
 API_PORT     ?= 3001
 
-.PHONY: test-mandate help check status storage ps images volumes compose-config \
+.PHONY: test-mandate help check verify-prereqs first-run update vault-approle-sync status storage ps images volumes compose-config \
 	network up down reset demo-bad demo-good \
 	identity-bootstrap identity-up identity-down identity-logs \
 	$(addsuffix -up,$(STACKS)) $(addsuffix -down,$(STACKS)) \
@@ -17,6 +17,18 @@ help: ## Show available commands
 
 check: ## Verify the Podman machine and Compose provider
 	@./scripts/podman-check.sh
+
+verify-prereqs: ## Check that this machine has everything The Factory needs (changes nothing)
+	@./scripts/verify-prereqs.sh
+
+first-run: ## From a fresh clone to a running Factory (safe to run again; see START-HERE.md)
+	@./scripts/first-run.sh
+
+update: ## After a git pull: migrations, Vault database roles, rebuilt images, restarted services
+	@$(MAKE) --no-print-directory infra-migrate infra-configure-vault
+	@./scripts/compose.sh api up -d --build --force-recreate
+	@./scripts/compose.sh agents up -d --build --force-recreate
+	@./scripts/ui-rebuild.sh
 
 status: check ## Show Factory containers and the shared networks
 	@printf '\nFactory containers\n'
@@ -138,6 +150,9 @@ vault-agent-recover: ## One-command recovery from a stale/dead vault-agent token
 
 vault-admin-bootstrap: ## Mint the narrow vault-admin token (idempotent; run after the first vault-platform apply)
 	@./scripts/vault-admin-bootstrap.sh
+
+vault-approle-sync: ## Write the AppRole identities into .env, renewing secret-ids with under 30 days left
+	@./scripts/vault-approle-sync.sh
 
 vault-secrets-bootstrap: ## Seed Vault KV's agent tokens, JWT secret, CLI token, and identity passwords (idempotent; run after vault-admin-bootstrap)
 	@./scripts/vault-secrets-bootstrap.sh

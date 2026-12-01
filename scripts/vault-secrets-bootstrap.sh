@@ -35,10 +35,25 @@ export VAULT_TOKEN
 VAULT_TOKEN=$(cat "$ADMIN_TOKEN_FILE")
 export VAULT_NAMESPACE=factory
 
+# A fresh cluster has no secret/ mount yet; asking it for a value is then
+# answered with 403, which below means "stop".
+fresh=no
+if ! mount=$(vault read sys/mounts/secret 2>&1); then
+  grep -q 'No secret engine mount' <<<"$mount" || {
+    echo "$mount" >&2
+    exit 1
+  }
+  fresh=yes
+fi
+
 # The current value, or what the rest of the arguments print if there is none.
 current_or() {
   local path=$1 field=$2
   shift 2
+  if [ "$fresh" = yes ]; then
+    "$@"
+    return
+  fi
   local value err
   err=$(mktemp)
   if value=$(vault kv get -field="$field" "$path" 2>"$err"); then

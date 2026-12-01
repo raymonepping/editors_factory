@@ -80,8 +80,8 @@ re-scoped through this document before implementation.
 
 ## Secrets hygiene for this repository
 
-- Vault Enterprise license files (`vault-s/config/*.hclic`) are never
-  committed — see `prompts/base_project/02_01_vault_ha_cluster.md`.
+- The Vault Enterprise license (`VAULT_LICENSE` in `.env`) is never
+  committed.
 - `.env` values are real local-dev material and are git-ignored;
   `.env.example` documents shape only.
 - `.secrets/vault/`, `.secrets/terraform/` (Terraform local state for
@@ -91,7 +91,7 @@ re-scoped through this document before implementation.
   captured wholesale into `state/` baselines
   (`prompts/process/00_01_state_recording_baseline.md`'s whitelist rule
   applies here without exception).
-- `FACTORY_VAULT_ROLE_ID`/`FACTORY_VAULT_SECRET_ID` in `.env`
+- The AppRole `*_ROLE_ID`/`*_SECRET_ID` values in `.env`
   (`prompts/base_project/02_02_vault_follow_up.md`): `role_id` alone is
   not sensitive (AppRole's two-factor design), `secret_id` is — both
   still live only in the git-ignored `.env`, never in `terraform/` state

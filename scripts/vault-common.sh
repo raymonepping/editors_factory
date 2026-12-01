@@ -73,3 +73,24 @@ vault_node_leader() {
   echo "Could not find the current Raft leader among vault-1/2/3." >&2
   return 1
 }
+
+# .env as data, never sourced: a value is only ever read or replaced as text.
+env_value() {
+  sed -n "s/^$1=//p" "$VAULT_PROJECT_ROOT/.env" | tail -1 | tr -d "\"'\r"
+}
+
+set_env_line() {
+  local key=$1 value=$2 env="$VAULT_PROJECT_ROOT/.env" tmp
+  tmp=$(mktemp "$env.XXXXXX")
+  # In place of the first line with this name; the others of that name go.
+  KEY="$key" VALUE="$value" awk '
+    index($0, ENVIRON["KEY"] "=") == 1 {
+      if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"]
+      done = 1
+      next
+    }
+    { print }
+    END { if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"] }
+  ' "$env" >"$tmp"
+  mv "$tmp" "$env"
+}

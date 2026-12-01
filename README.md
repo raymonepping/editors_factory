@@ -13,11 +13,13 @@ A second execution mode, the recoverable micro-DAG, lets a failed step retry on 
 
 ## Start here
 
-Read the [documentation index](docs/index.md) for the guided path. New operators should begin with [Getting started](docs/getting-started.md), then use the [Demo guide](docs/demo-guide.md).
+**New here, or just pulled? Follow [START-HERE](START-HERE.md): a short list, in order.**
+
+Read the [documentation index](docs/index.md) for the guided path. [Getting started](docs/getting-started.md) explains the setup step by step; then use the [Demo guide](docs/demo-guide.md).
 
 ```sh
+make verify-prereqs
 make help
-make check
 make status
 ```
 
@@ -49,7 +51,7 @@ make demo-good   # Run the bounded profile
 make down        # Stop all stacks in reverse order
 ```
 
-First-time provisioning has additional Vault and Terraform steps. Follow [Getting started](docs/getting-started.md) before running `make up` on a clean checkout.
+On a clean checkout, `make first-run` does the first-time provisioning; see [START-HERE](START-HERE.md).
 
 ## Documentation
 

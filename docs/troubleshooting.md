@@ -21,15 +21,16 @@ Restart the API and agents after Vault becomes healthy if their startup checks a
 
 ## Vault Agent is unhealthy
 
-Confirm that `.env` has real values for `FACTORY_VAULT_ROLE_ID` and `FACTORY_VAULT_SECRET_ID`. The secret ID must be generated after applying `terraform/vault-platform`; Terraform intentionally does not store it.
+Confirm that `.env` has real values for `FACTORY_VAULT_ROLE_ID`, `ROTATOR_ROLE_ID` and `ROTATOR_SECRET_ID`; `make vault-approle-sync` writes them. `vault-rotator` issues the secret ID that Vault Agent logs in with.
 
 Inspect logs:
 
 ```sh
+podman logs factory-vault_rotator
 podman logs factory-vault_agent
 ```
 
-If the AppRole values were added after Vault first started, recreate the Vault stack with `make vault-down` and `make vault-up`.
+If the AppRole values were added after Vault first started, run `make vault-up` again.
 
 ## API health reports a database error
 

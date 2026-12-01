@@ -32,14 +32,8 @@ make vault-up
 
 ## Prerequisites
 
-Two Vault Enterprise license files must already exist locally before
-`vault-prepare.sh` will run — ask the project owner for them, they are
-never generated or committed:
-
-```text
-vault-s/config/vault_v2.hclic
-vault-s/config/vault_v2_ent.hclic
-```
+`VAULT_LICENSE` in `.env` must hold a Vault Enterprise license; `vault-prepare.sh`
+stops without it. It is never generated or committed.
 
 ## Ports
 

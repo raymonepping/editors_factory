@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `START-HERE.md`: from a clone to a running Factory, and what to do after a `git pull`. `make verify-prereqs` checks the machine, `make first-run` does the whole first-time setup, `make update` puts a new version into service, `make vault-approle-sync` writes and renews the AppRole identities in `.env`.
 - `npm --prefix ui run test:ui`: 22 checks of the built dashboard against a stand-in API. `backend/test/hardening.test.js`: one check per audit finding.
 - `.env.example` is in the repository (it was ignored), with the rotator's and the control-group authorizer's settings.
 - `OLLAMA_ADDR` in `.env` points the agents at another Ollama, such as a native one on the Mac; `make up` then leaves the container down, checks that Ollama answers and pulls the model. `docs/operations.md` has the measured models: `qwen3.5:9b` on the GPU finished every run.
@@ -66,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A fresh clone could not be set up: nothing created the v3 signing key, `vault-secrets-bootstrap` took the missing KV mount for a refusal, and the first KV writes met check-and-set. All three are fixed and proven on an empty cluster.
+- Two license files were required that license nothing: `VAULT_LICENSE` in `.env` is the only source. `VAULT_LICENSE_ENT` and `FACTORY_VAULT_SECRET_ID`, which nothing read, are gone.
+- `agents-secrets-sync.sh` worked on macOS only.
 - A double click on Retry was accepted twice, and a v2 step could be handed out while an agent was working on it.
 - A delete filter PostgreSQL cannot read ended the attempt as a platform failure and answered its repeat with "already applied".
 - Requests in flight lost their database connection when the API renewed its own login (every 48 minutes).

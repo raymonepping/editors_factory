@@ -29,8 +29,9 @@
 # AGENT_A_TOKEN/AGENT_C_TOKEN directly from .env, not from Vault.
 set -euo pipefail
 umask 077
-REPO_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-cd "$REPO_ROOT"
+# shellcheck source=scripts/vault-common.sh
+source "$(dirname -- "$0")/vault-common.sh"
+cd "$VAULT_PROJECT_ROOT"
 
 ADMIN_TOKEN_FILE=".secrets/vault/vault-admin-token"
 [ -s "$ADMIN_TOKEN_FILE" ] || {
@@ -38,23 +39,13 @@ ADMIN_TOKEN_FILE=".secrets/vault/vault-admin-token"
   exit 1
 }
 
+vault_node_leader
 export VAULT_TOKEN
 VAULT_TOKEN=$(cat "$ADMIN_TOKEN_FILE")
-export VAULT_ADDR="${VAULT_ADDR:-https://127.0.0.1:18200}"
-export VAULT_CACERT="$REPO_ROOT/vault-tls/ca-chain.pem"
 export VAULT_NAMESPACE=factory
 
 # Each value is read into a variable first: a failed read then stops the
 # script (set -e) instead of writing an empty token.
-set_env_line() {
-  local key=$1 value=$2
-  if grep -q "^${key}=" .env; then
-    sed -i '' "s|^${key}=.*|${key}=${value}|" .env
-  else
-    echo "${key}=${value}" >>.env
-  fi
-}
-
 value=$(vault kv get -field=agent_a secret/agents/bearer-tokens)
 set_env_line AGENT_A_TOKEN "$value"
 value=$(vault kv get -field=agent_b secret/agents/bearer-tokens)

@@ -47,4 +47,16 @@ resource "vault_kv_secret_backend_v2" "secret" {
   max_versions         = 10
   cas_required         = true
   delete_version_after = 0
+
+  # After the values: this provider cannot write cas=0, so on a fresh cluster
+  # every first write would be refused.
+  depends_on = [
+    vault_kv_secret_v2.agent_bearer_tokens,
+    vault_kv_secret_v2.jwt_signing_secret,
+    vault_kv_secret_v2.cli_operator_token,
+    vault_kv_secret_v2.oidc_client_secret,
+    vault_kv_secret_v2.ldap_admin_password,
+    vault_kv_secret_v2.keycloak_admin_password,
+    vault_kv_secret_v2.v3_jwt_signing_key,
+  ]
 }

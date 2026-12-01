@@ -1,6 +1,8 @@
 # Getting started
 
-This guide prepares a clean checkout. Existing configured environments can skip to [Start the complete stack](#start-the-complete-stack).
+The short version is [START-HERE](../START-HERE.md): `make verify-prereqs`, two values in `.env`, `make first-run`. This guide explains what `make first-run` (`scripts/first-run.sh`) does, step by step, for when you want to do it by hand or a step fails.
+
+Existing configured environments can skip to [Start the complete stack](#start-the-complete-stack).
 
 ## Prerequisites
 
@@ -12,7 +14,10 @@ Install these tools on the host:
 - the Vault CLI;
 - Node.js 22 or newer and npm;
 - `curl`, `jq`, and OpenSSL;
-- valid Vault Enterprise license values and the required `.hclic` files.
+- Python 3;
+- a valid Vault Enterprise license.
+
+`make verify-prereqs` checks all of them, and the ports, the clock and your `.env`.
 
 The stack is sized for local development. Ollama model loading and four agent processes require several gigabytes of memory.
 
@@ -33,14 +38,7 @@ KV is their source of truth, not a hand-edited `.env` line (see [Bootstrap
 Vault](#bootstrap-vault) below). Do not fill those in by hand and do not
 commit `.env`.
 
-Place the project-owner supplied license files at:
-
-```text
-vault-s/config/vault_v2.hclic
-vault-s/config/vault_v2_ent.hclic
-```
-
-Set `VAULT_LICENSE` and `VAULT_LICENSE_ENT` in `.env` to the supplied values. Never invent or commit license material.
+Set `VAULT_LICENSE` in `.env` to the license string. Never invent or commit license material.
 
 Confirm the local container runtime:
 
@@ -86,43 +84,22 @@ This is idempotent (safe to re-run) and saves the token to
 way the root token is. From here on, every command in this guide uses this
 token, not root.
 
-Get the role ID and generate the AppRole secret ID for factory-api's own
-identity, and then the same for `identity-secrets` — a second, narrower
-AppRole that only ever renders OpenLDAP's/Keycloak's admin passwords and
-the OIDC client secret (see [Bootstrap identity](#bootstrap-identity-openldap-and-keycloak)):
+Write the AppRole identities into `.env`: the role IDs of all four, and a
+secret ID for `identity-secrets`, `approle-rotator` and
+`control-group-authorizer` (`factory-api`'s own is issued by `vault-rotator`):
+
+```sh
+make vault-approle-sync
+```
+
+Then apply the Sentinel endpoint policies, and let Vault's two helper
+containers pick up their identities:
 
 ```sh
 export VAULT_TOKEN="$(cat .secrets/vault/vault-admin-token)"
-export VAULT_ADDR=https://127.0.0.1:18200
-export VAULT_CACERT="$PWD/vault-tls/ca-chain.pem"
-terraform -chdir=terraform/vault-platform output -raw factory_api_role_id
-terraform -chdir=terraform/vault-platform output -raw identity_secrets_role_id
-terraform -chdir=terraform/vault-platform output -raw approle_rotator_role_id
-terraform -chdir=terraform/vault-platform output -raw control_group_authorizer_role_id
-export VAULT_NAMESPACE=factory
-vault write -f auth/approle/role/factory-api/secret-id
-vault write -f auth/approle/role/identity-secrets/secret-id
-vault write -f auth/approle/role/approle-rotator/secret-id
-vault write -f auth/approle/role/control-group-authorizer/secret-id
-```
-
-Copy the role IDs and their returned `secret_id`s into
-`FACTORY_VAULT_ROLE_ID`/`FACTORY_VAULT_SECRET_ID` and
-`IDENTITY_SECRETS_ROLE_ID`/`IDENTITY_SECRETS_SECRET_ID`,
-`ROTATOR_ROLE_ID`/`ROTATOR_SECRET_ID` and
-`CONTROL_GROUP_AUTHORIZER_ROLE_ID`/`CONTROL_GROUP_AUTHORIZER_SECRET_ID` in `.env`, then
-apply the Sentinel endpoint policies:
-
-```sh
-unset VAULT_NAMESPACE
 terraform -chdir=terraform/vault-sentinel init -input=false
 terraform -chdir=terraform/vault-sentinel apply
-```
-
-Restart the Vault stack so Vault Agent receives the populated AppRole values:
-
-```sh
-make vault-down
+unset VAULT_TOKEN
 make vault-up
 ```
 
@@ -136,15 +113,11 @@ system, which is short-lived by design. Found live while auditing this
 after `01_08`'s own Phase 4 work: setting `secret_id_ttl` on a role
 does not retroactively bound a `secret_id` minted before that change —
 an already-issued one keeps whatever TTL (or lack of one) it was
-minted with. Regenerate before the 90 days elapse by repeating the
-relevant `vault write -f auth/approle/role/<role>/secret-id` step
-above (using the admin token, not root), updating the matching `.env`
-value, and restarting the affected service — `make vault-down && make
-vault-up` for `factory-api`'s own AppRole (Vault Agent needs a fresh
-login), `./scripts/compose.sh api up -d --force-recreate` for
-`control-group-authorizer` (the backend logs in directly, no Vault
-Agent involved), and either for `identity-secrets` since it's only
-read at `identity-secrets-init`'s own next run.
+minted with. `vault-rotator` renews `factory-api`'s by itself. For the
+others, run `make vault-approle-sync` before the 90 days elapse: it
+replaces what has less than 30 days left (the rotator's own secret ID
+has no expiry). Then `./scripts/compose.sh api up -d --force-recreate`
+and the same for `agents`, and `make identity-up`.
 
 Seed Vault KV with the per-agent bearer tokens, the JWT signing secret,
 the CLI operator token, and the two identity-service admin passwords —
