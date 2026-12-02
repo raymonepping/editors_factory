@@ -12,7 +12,7 @@ terraform {
 }
 
 provider "vault" {
-  address         = var.vault_addr
+  address = var.vault_addr
   # Token supplied via VAULT_TOKEN env var (from .secrets/vault/cluster-init.json)
   skip_tls_verify = false
   ca_cert_file    = var.vault_cacert

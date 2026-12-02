@@ -63,8 +63,8 @@ resource "vault_database_secret_backend_role" "factory_bad_role" {
     "REASSIGN OWNED BY \"{{name}}\" TO \"${var.postgres_user}\";\nDROP OWNED BY \"{{name}}\";\nDROP ROLE IF EXISTS \"{{name}}\";",
   ]
 
-  default_ttl = "300"   # 5m (Wave 3: replace 24h lifetime with short-lived, task-bounded TTL)
-  max_ttl     = "1800"  # 30m
+  default_ttl = "300"  # 5m (Wave 3: replace 24h lifetime with short-lived, task-bounded TTL)
+  max_ttl     = "1800" # 30m
 }
 
 # GOOD profile — SELECT on the business tables, status-only order updates via a

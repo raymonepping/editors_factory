@@ -2,7 +2,7 @@ terraform {
   required_version = ">= 1.6"
   required_providers {
     vault = {
-      source  = "hashicorp/vault"
+      source = "hashicorp/vault"
       # prompts/v3/03_01: tried bumping to ~> 5.10 for the new
       # vault_oauth_resource_server_config_profile /
       # vault_agent_registration resource types — reverted after a
@@ -25,7 +25,7 @@ terraform {
 }
 
 provider "vault" {
-  address         = var.vault_addr
+  address = var.vault_addr
   # Token supplied via VAULT_TOKEN env var (from .secrets/vault/cluster-init.json).
   skip_tls_verify = false
   ca_cert_file    = var.vault_cacert
