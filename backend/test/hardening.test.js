@@ -303,6 +303,20 @@ test("after signing in, only a path on this site is returned to", async () => {
   }
 });
 
+test("a request for approval ends with its task, on the record", async () => {
+  await reset(); // a v2 run left by the tests above refuses a profile switch
+  const c = await correctorFor("good");
+  assert.equal((await credential(c)).status, 201);
+  assert.equal((await credential(c)).status, 202, "the second one waits for a person");
+  const pending = async () => (await cli("/api/credentials/pending", undefined, "GET")).data.pending;
+  assert.equal((await pending()).length, 1);
+  const task = JSON.parse(Buffer.from(c.split(".")[1], "base64url")).task_id;
+  await apiFetch(`/api/tasks/${task}/complete`, { method: "POST", token: c, body: {} });
+  assert.equal((await pending()).length, 0);
+  const { data } = await cli("/api/events/history", undefined, "GET");
+  assert.ok(data.some((e) => e.action === "credential.approval_expired"));
+});
+
 test("what Vault answers the API is not what the API answers", () => {
   const sent = {};
   const res = {

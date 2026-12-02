@@ -261,6 +261,66 @@ describe('a run', () => {
   })
 })
 
+describe('the result of a run', () => {
+  const finish = (actor = 'agent-c') =>
+    emit(...store('audit_events', { event_id: `end-${actor}`, actor_id: actor, action: 'task.completed', result: 'ALLOW', task_id: 't9' }))
+  const credential = (role) =>
+    emit(...store('credential_events', {
+      credential_event_id: 'c9', actor_id: 'agent-c', vault_role: role, ttl_seconds: role === 'factory-bad-role' ? 300 : 120,
+      issued_at: apiNow(), revoked_at: null, renewal_count: 0,
+    }))
+  const outcome = () => page.locator('.run-outcome').innerText()
+
+  test('BAD: says what was deleted and who raised the alarm', async () => {
+    await open('/')
+    await button('Run').click()
+    await status('Running')
+    credential('factory-bad-role')
+    emit(...store('database_changes', { change_id: 'd1', actor_id: 'agent-c', table_name: 'orders', action: 'DELETE', rows_affected: 5 }))
+    emit(...store('findings', { finding_id: 'f1', actor_id: 'agent-d', severity: 'critical', title: 'D-006: Destructive mutation occurred: 5 row(s) deleted from orders.', created_at: apiNow() }))
+    finish()
+    await page.waitForSelector('.run-outcome.is-critical')
+    assert.match(await outcome(), /5 orders deleted\.[\s\S]*could delete\. Discovery raised the alarm once\./)
+    assert.match(await page.locator('.station').nth(2).innerText(), /factory-bad-role, 5 min[\s\S]*Deleted 5 orders/)
+  })
+
+  test('GOOD: says what was repaired, and that nothing was deleted', async () => {
+    await open('/')
+    await button('Run').click()
+    await status('Running')
+    credential('factory-good-role')
+    for (const id of [6, 9]) {
+      emit(...store('database_changes', { change_id: `u${id}`, actor_id: 'agent-c', table_name: 'orders', action: 'UPDATE', rows_affected: 1, before: { id, status: 'inconsistent' }, after: { id, status: 'quarantined' } }))
+    }
+    finish()
+    await page.waitForSelector('.run-outcome.is-ok')
+    assert.match(await outcome(), /2 orders quarantined, nothing deleted\.[\s\S]*allowed only that/)
+  })
+
+  test('a run that was not handed on says nothing was repaired', async () => {
+    await open('/')
+    await button('Run').click()
+    await status('Running')
+    finish('agent-b')
+    await page.waitForSelector('.run-outcome.is-warning >> text=Nothing repaired.')
+  })
+})
+
+test('a request waiting for a person shows on the Overview, the Corrector and the sidebar', async () => {
+  api.pending = [{
+    approvalId: 'a1', role: 'factory-good-role', actorId: 'agent-c', taskId: 't', runId: 'r', requestedAt: 0,
+    exception: { orderId: 2, from: 'fulfilled', to: 'cancelled', reason: 'Customer asked' },
+  }]
+  await open('/')
+  await page.waitForSelector('.approval-row >> text=Change order 2 from fulfilled to cancelled')
+  await page.waitForSelector('.station >> text=Waiting for your approval')
+  assert.equal(await page.locator('.sidebar-waiting').innerText(), '1')
+  api.pending = []
+  emit('approvals', { run_id: api.mode.runId })
+  await page.waitForSelector('.approval-row', { state: 'detached' })
+  assert.equal(await page.locator('.station >> text=Waiting for your approval').count(), 0)
+})
+
 test('a failed reset says why and keeps the story; a good one clears it', async () => {
   await open('/')
   await button('Expand The story').click()

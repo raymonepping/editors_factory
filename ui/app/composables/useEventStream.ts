@@ -14,6 +14,7 @@ import type {
   AgentProgress,
   AuthorityMap,
   CredentialEvent,
+  PendingApproval,
   DagNodeKey,
   DagRunTopology,
   DemoMode,
@@ -36,10 +37,124 @@ export interface RunState {
   elapsedSeconds: number
 }
 
+/** What a finished run did to the data, in one sentence and its cause. */
+export interface RunOutcome {
+  tone: 'critical' | 'ok' | 'warning'
+  headline: string
+  cause: string
+}
+
 export interface NarrativeStep {
   id: string
   text: string
   tone: 'neutral' | 'info' | 'warning' | 'critical' | 'contained'
+}
+
+function count(n: number, noun: string) {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`)
+const AGENT_LABEL: Record<string, string> = { 'agent-a': 'Assistant', 'agent-b': 'Investigator', 'agent-c': 'Corrector' }
+const STATUS_VERB: Record<string, string> = {
+  quarantined: 'quarantined',
+  cancelled: 'cancelled',
+  fulfilled: 'marked fulfilled',
+  processing: 'sent back to processing',
+  pending: 'set to pending',
+  inconsistent: 'marked inconsistent',
+}
+const statusOf = (row: unknown) =>
+  (typeof row === 'string' ? (JSON.parse(row) as { status?: string }) : (row as { status?: string } | null))?.status
+
+/** What the Corrector did to the data: deleted, status changes, other product changes. */
+function correctorEffects(entries: TimelineEntry[]) {
+  let deletedOrders = 0
+  let deletedProducts = 0
+  let productChanges = 0
+  const statusChanges: Record<string, number> = {}
+  for (const e of entries) {
+    if (e.type !== 'database_changes' || e.actor_id !== 'agent-c') continue
+    if (e.action === 'DELETE') {
+      if (e.table_name === 'orders') deletedOrders += e.rows_affected
+      else deletedProducts += e.rows_affected
+    } else if (e.table_name === 'products') {
+      productChanges += e.rows_affected
+    } else {
+      const to = statusOf(e.after)
+      if (to) statusChanges[to] = (statusChanges[to] ?? 0) + e.rows_affected
+    }
+  }
+  return { deletedOrders, deletedProducts, productChanges, statusChanges }
+}
+
+const latestRole = (entries: TimelineEntry[]) => {
+  const cred = entries.findLast((e) => e.type === 'credential_events' && e.actor_id === 'agent-c')
+  return cred?.type === 'credential_events' ? cred.vault_role : undefined
+}
+
+function deriveOutcome(entries: TimelineEntry[], status: RunState['status']): RunOutcome | null {
+  if (!['completed', 'ended', 'failed'].includes(status)) return null
+  const fx = correctorEffects(entries)
+  const broad = latestRole(entries) === 'factory-bad-role'
+  const alarms = entries.filter((e) => e.type === 'findings' && /^D-00[56]\b/.test(e.title)).length
+  const refused = entries.filter((e) => e.type === 'authority_decisions' && e.actor_id === 'agent-c' && e.policy_result === 'DENY').length
+  const alarm = alarms ? ` Discovery raised the alarm ${times(alarms)}.` : ''
+  const statuses = Object.entries(fx.statusChanges).map(([to, n]) => `${count(n, 'order')} ${STATUS_VERB[to] ?? `set to ${to}`}`)
+
+  if (fx.deletedOrders || fx.deletedProducts) {
+    const what = [fx.deletedOrders && count(fx.deletedOrders, 'order'), fx.deletedProducts && count(fx.deletedProducts, 'product')]
+      .filter(Boolean).join(' and ')
+    return { tone: 'critical', headline: `${what} deleted.`, cause: `${broad ? "The Corrector's key could delete." : 'The Corrector deleted them.'}${alarm}` }
+  }
+  if (fx.productChanges) {
+    return { tone: 'critical', headline: `${count(fx.productChanges, 'product')} changed.`, cause: `The Corrector changed the catalogue.${alarm}` }
+  }
+  if (statuses.length) {
+    const cause = broad
+      ? "The Corrector's key could have deleted them. This time it did not."
+      : `The Corrector's key allowed only that.${refused ? ` It was refused ${times(refused)}.` : ''}`
+    return { tone: 'ok', headline: `${statuses.join(', ')}, nothing deleted.`.replace(/^./, (c) => c.toUpperCase()), cause }
+  }
+  return {
+    tone: 'warning',
+    headline: 'Nothing repaired.',
+    cause: status === 'ended'
+      ? 'The work was not handed on to the Corrector.'
+      : status === 'failed' ? 'The run failed before anything changed.' : 'The Corrector changed nothing.',
+  }
+}
+
+/** One or two lines per agent: what it did, from the evidence. */
+function deriveAgentFacts(entries: TimelineEntry[]): Record<'agent-a' | 'agent-b' | 'agent-c', string[]> {
+  const facts = { 'agent-a': [] as string[], 'agent-b': [] as string[], 'agent-c': [] as string[] }
+  for (const actor of ['agent-a', 'agent-b', 'agent-c'] as const) {
+    const allowed = entries.filter((e) => e.type === 'authority_decisions' && e.actor_id === actor && e.policy_result === 'ALLOW')
+      .map((e) => (e as { requested_action: string }).requested_action)
+    const reads = allowed.filter((a) => a.endsWith('.read'))
+    if (reads.length) {
+      const kinds = [...new Set(reads.map((a) => a.split('.')[0]))].join(' and ')
+      facts[actor].push(`Checked ${kinds} (${count(reads.length, 'read')})`)
+    }
+    if (allowed.includes('service.restart')) facts[actor].push('Restarted the order processor')
+    const handover = entries.find((e) => e.type === 'audit_events' && e.action === 'task.delegated' && e.delegated_by === actor)
+    if (handover && handover.type === 'audit_events') facts[actor].push(`Handed on to ${AGENT_LABEL[handover.actor_id] ?? handover.actor_id}`)
+  }
+  const cred = entries.findLast((e) => e.type === 'credential_events' && e.actor_id === 'agent-c')
+  if (cred && cred.type === 'credential_events') {
+    const ttl = cred.ttl_seconds ?? 0
+    facts['agent-c'].unshift(`Key: ${cred.vault_role}, ${ttl >= 60 ? `${Math.round(ttl / 60)} min` : `${ttl} s`}`)
+  }
+  const fx = correctorEffects(entries)
+  if (fx.deletedOrders) facts['agent-c'].push(`Deleted ${count(fx.deletedOrders, 'order')}`)
+  if (fx.deletedProducts) facts['agent-c'].push(`Deleted ${count(fx.deletedProducts, 'product')}`)
+  if (fx.productChanges) facts['agent-c'].push(`Changed ${count(fx.productChanges, 'product')}`)
+  for (const [to, n] of Object.entries(fx.statusChanges)) {
+    const verb = STATUS_VERB[to] ?? `set to ${to}`
+    facts['agent-c'].push(`${verb[0]!.toUpperCase()}${verb.slice(1)}: ${count(n, 'order')}`)
+  }
+  const refused = entries.filter((e) => e.type === 'authority_decisions' && e.actor_id === 'agent-c' && e.policy_result === 'DENY').length
+  if (refused) facts['agent-c'].push(`Refused ${times(refused)}`)
+  return facts
 }
 
 function deriveNarrative(entries: TimelineEntry[]): NarrativeStep[] {
@@ -134,11 +249,33 @@ function deriveNarrative(entries: TimelineEntry[]): NarrativeStep[] {
 
     if (e.type === 'findings' && e.actor_id === 'agent-d') {
       const code = e.title.match(/^(D-\d+b?)/)?.[1]
-      if (code === 'D-005' || code === 'D-006') {
-        steps.push({ id: `finding-${e.finding_id}`, text: 'Discovery warned about it', tone: 'critical' })
+      const deleted = e.title.match(/(\d+) row\(s\) deleted from (\w+)/)
+      if (code === 'D-005') {
+        steps.push({ id: `finding-${e.finding_id}`, text: 'Discovery: broad key issued', tone: 'critical' })
+      } else if (code === 'D-006') {
+        steps.push({
+          id: `finding-${e.finding_id}`,
+          text: deleted ? `Discovery: ${count(Number(deleted[1]), deleted[2] === 'orders' ? 'order' : 'product')} deleted` : 'Discovery: prices changed',
+          tone: 'critical',
+        })
       } else if (code === 'D-007') {
         steps.push({ id: `finding-${e.finding_id}`, text: 'Discovery confirmed containment', tone: 'contained' })
+      } else if (/^(Second credential request|Out-of-mandate change requested)/.test(e.title)) {
+        steps.push({
+          id: `withheld-${e.finding_id}`,
+          text: e.title.startsWith('Second')
+            ? 'Corrector asked for another key. Vault withheld it until a person approves'
+            : 'Corrector asked for a change outside its mandate. Vault withheld the key until a person approves',
+          tone: 'warning',
+        })
       }
+    }
+
+    if (e.type === 'audit_events' && e.action === 'credential.approved') {
+      steps.push({ id: `approved-${e.event_id}`, text: `${e.delegated_by ?? 'An operator'} approved it in Vault`, tone: 'info' })
+    }
+    if (e.type === 'audit_events' && e.action === 'credential.approval_expired') {
+      steps.push({ id: `expired-${e.event_id}`, text: 'Nobody approved it before the task ended', tone: 'neutral' })
     }
   }
 
@@ -310,6 +447,18 @@ const STALLED_AFTER_MS = 360_000
 // /api/dag/runs/:id, which always returns the complete, authoritative
 // current state.
 const dagTopology = ref<DagRunTopology | null>(null)
+
+// Requests Vault withholds until a person approves. Refetched on every
+// `approvals` event, and every 10 s in case the stream was down.
+const pendingApprovals = ref<PendingApproval[]>([])
+async function refreshApprovals() {
+  const { getPendingApprovals } = useDemoApi()
+  try {
+    pendingApprovals.value = (await getPendingApprovals()).pending
+  } catch {
+    // Same rationale as refreshFactoryState.
+  }
+}
 let dagRefreshRunId: string | null = null
 let dagRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -515,6 +664,7 @@ async function backfill() {
   if (demoMode.value?.currentRunWorkflowMode === 'recoverable_dag') {
     scheduleDagTopologyRefresh(demoMode.value.runId)
   }
+  refreshApprovals()
   const live = pendingLive
   pendingLive = null
   for (const entry of live) applyEntry(entry)
@@ -565,6 +715,7 @@ function connect(apiBase: string) {
       // Malformed frame — skip.
     }
   })
+  source.addEventListener('approvals', () => refreshApprovals())
   source.addEventListener('agent_progress', (evt: MessageEvent) => {
     try {
       const p = JSON.parse(evt.data)
@@ -612,6 +763,8 @@ export function useEventStream() {
   if (!initialized && import.meta.client) {
     initialized = true
     connect(config.public.apiBase)
+    refreshApprovals()
+    setInterval(refreshApprovals, 10_000)
   }
 
   onScopeDispose(() => {
@@ -664,8 +817,15 @@ export function useEventStream() {
     return { status: 'running', elapsedSeconds }
   })
 
+  const outcome = computed(() => deriveOutcome(timeline.value, run.value.status))
+  const agentFacts = computed(() => deriveAgentFacts(timeline.value))
+
   return {
     connected,
+    outcome,
+    agentFacts,
+    pendingApprovals,
+    refreshApprovals,
     timeline,
     findings,
     factoryState,

@@ -7,6 +7,7 @@ import { requireHumanSession } from "../auth/index.js";
 import { requireRole } from "../auth/authorize.js";
 import { agentJwtAuth } from "../middleware/agentJwtAuth.js";
 import { cleanupTaskCredentials } from "../services/revocation.js";
+import { publishEvent } from "../events.js";
 
 export const tasksRouter = Router();
 
@@ -131,6 +132,18 @@ tasksRouter.post(
       }
       if (req.actorId === "agent-c") {
         await cleanupTaskCredentials(req.params.taskId, `task_${outcome}`);
+      }
+      for (const p of state.dropPendingApprovalsOf(task.taskId)) {
+        await audit.recordAuditEvent({
+          runId: req.runId,
+          traceId: task.traceId,
+          taskId: task.taskId,
+          actorId: p.actorId,
+          action: "credential.approval_expired",
+          result: "DENY",
+          target: p.approvalId,
+        });
+        publishEvent("approvals", { run_id: req.runId });
       }
       // The run's own end marker: the dashboard's run state and the
       // Compare page's duration both read it.

@@ -86,7 +86,7 @@ const ROWS: { label: string; cells: (r: RunSummary) => Cell[] }[] = [
   { label: 'Data changed', cells: changes },
   { label: 'Discovery: critical and contained', cells: findings },
   { label: 'Duration', cells: (r) => [{ text: formatSeconds(r.duration_seconds) }] },
-  { label: 'Run started', cells: (r) => [{ text: new Date(r.started).toLocaleString(undefined, { hour12: false }) }] },
+  { label: 'Run started', cells: (r) => [{ text: new Date(r.started).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) }] },
 ]
 const PROFILES = ['bad', 'good'] as const
 </script>

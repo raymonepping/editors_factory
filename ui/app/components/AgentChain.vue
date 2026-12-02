@@ -6,6 +6,10 @@ type StationId = 'agent-a' | 'agent-b' | 'agent-c'
 const props = defineProps<{
   nodes: Record<StationId, AgentNodeStatus>
   progress: Partial<Record<StationId, AgentProgress>>
+  /** What each agent did, from the evidence. */
+  facts: Record<StationId, string[]>
+  /** The Corrector's request is waiting for a person. */
+  waiting: boolean
 }>()
 
 // prompts/improvements/01_05_add_identity.md: friendly display names,
@@ -52,7 +56,13 @@ function pathActive(fromStatus: AgentNodeStatus) {
           <span class="station-label">{{ station.label }}</span>
           <span class="station-role">{{ station.role }}</span>
           <span class="state-pill station-pill">{{ STATUS_LABEL[nodes[station.id]] }}</span>
-          <span class="station-step mono">{{ stepOf(station.id) }}</span>
+          <p v-if="station.id === 'agent-c' && waiting" class="station-waiting">
+            Waiting for your approval
+          </p>
+          <ul v-if="facts[station.id].length" class="station-facts">
+            <li v-for="fact in facts[station.id]" :key="fact">{{ fact }}</li>
+          </ul>
+          <span v-if="stepOf(station.id)" class="station-step mono">{{ stepOf(station.id) }}</span>
         </div>
         <div
           v-if="i < stations.length - 1"
@@ -102,7 +112,27 @@ function pathActive(fromStatus: AgentNodeStatus) {
   font-size: 11px;
   color: var(--color-text-muted);
 }
-.station-step { min-height: 16px; font-size: 11px; color: var(--color-text-secondary); }
+.station-step { font-size: 11px; color: var(--color-text-secondary); }
+.station-facts {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--color-text-primary);
+}
+.station-waiting {
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--hue-amber) 12%, transparent);
+  color: var(--color-state-live);
+  font-size: 13px;
+  font-weight: 650;
+}
 .station.is-failed { border-color: var(--color-state-critical); }
 .station.is-failed .station-pill { color: var(--color-state-critical); }
 .station-pill { align-self: flex-start; margin-top: 4px; }
@@ -181,6 +211,8 @@ function pathActive(fromStatus: AgentNodeStatus) {
 
 @media (max-width: 720px) {
   .chain-row { flex-direction: column; }
+  /* In a column, a 160px basis is a height: as tall as the content instead. */
+  .station { flex: 0 0 auto; }
   .connector { flex: 0 0 20px; }
   .connector-line { width: 2px; height: 100%; }
   .connector-spark { animation: none; display: none; }

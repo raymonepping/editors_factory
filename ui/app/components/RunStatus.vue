@@ -14,7 +14,7 @@ const LABEL: Record<RunState['status'], string> = {
 const COLOR: Record<RunState['status'], string> = {
   idle: 'var(--color-state-neutral)',
   running: 'var(--color-state-live)',
-  completed: 'var(--color-state-healthy)',
+  completed: 'var(--color-state-neutral)', // the result line says whether it went well
   ended: 'var(--color-state-warning)',
   failed: 'var(--color-state-critical)',
   stalled: 'var(--color-state-warning)',

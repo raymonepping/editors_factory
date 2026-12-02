@@ -22,7 +22,7 @@ const RISK_STYLE: Record<typeof props.riskState, { color: string; label: string 
   CONTAINED: { color: 'var(--color-state-contained)', label: 'Contained' },
 }
 
-const recent = computed(() => [...props.findings].reverse().slice(0, 12))
+const recent = computed(() => [...props.findings].reverse().slice(0, props.defaultOpen ? 200 : 12))
 const lastScan = computed(() => {
   const last = props.findings.at(-1)
   return last ? new Date(last.created_at).toLocaleTimeString(undefined, { hour12: false }) : '—'
@@ -53,7 +53,7 @@ const lastScan = computed(() => {
         <span class="mono">{{ findings.length }}</span>
       </div>
     </div>
-    <ul class="findings-feed">
+    <ul class="findings-feed" :class="{ 'is-page': defaultOpen }">
       <li v-for="f in recent" :key="f.finding_id" class="finding-row" :class="`severity-${f.severity}`">
         <span class="finding-title">{{ f.title }}</span>
         <span v-if="f.detail" class="finding-detail">{{ f.detail }}</span>
@@ -92,6 +92,7 @@ const lastScan = computed(() => {
   max-height: 260px;
   overflow-y: auto;
 }
+.findings-feed.is-page { max-height: none; }
 .finding-row {
   display: flex;
   flex-direction: column;

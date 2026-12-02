@@ -6,7 +6,7 @@
 // (useEventStream's own module-level singleton already survives Nuxt
 // client-side route changes on its own — this layout just avoids
 // re-creating the chrome around it).
-const { connected, riskState, credentialLedger, timeline } = useEventStream()
+const { connected, riskState, credentialLedger, timeline, pendingApprovals } = useEventStream()
 const { getMe, logout } = useDemoApi()
 
 // Shared (not a local ref) so the /agent-d page itself can also read it,
@@ -100,6 +100,7 @@ watch(showAgentD, (visible) => {
         :risk-state="riskState"
         :credential-ledger="credentialLedger"
         :event-count="timeline.length"
+        :waiting-count="pendingApprovals.length"
       />
       <main class="shell-main">
         <slot />

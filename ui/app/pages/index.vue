@@ -21,6 +21,9 @@ const {
   isDagRun,
   amplificationEventId,
   narrativeSteps,
+  outcome,
+  agentFacts,
+  pendingApprovals,
   refreshAuthority,
   refreshFactoryState,
   setDemoModeLocal,
@@ -76,12 +79,20 @@ function onReset() {
       :busy="busy"
       :can-operate="canOperate"
       :error="error"
+      :outcome="outcome"
       @run="onRun"
       @reset="onReset"
       @update:profile="onProfileChange"
     />
 
-    <AgentChain :nodes="nodeStatus" :progress="progress" />
+    <PendingApprovals />
+
+    <AgentChain
+      :nodes="nodeStatus"
+      :progress="progress"
+      :facts="agentFacts"
+      :waiting="pendingApprovals.some((p) => p.actorId === 'agent-c')"
+    />
 
     <NarrativeStory :steps="narrativeSteps" collapsible />
 
@@ -99,30 +110,18 @@ function onReset() {
 </template>
 
 <style scoped>
+/* One column: every panel the same width. */
 .overview {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gap-panel);
-  align-items: start;
-}
-.overview > :deep(section) { min-width: 0; }
-
-/* Human Request, Agent Chain, and The Story each span the full width;
-   Factory State and Effective Authority sit side by side below them. */
-.overview > :nth-child(-n+3) {
-  grid-column: 1 / -1;
 }
 
 .overview-hint {
-  grid-column: 1 / -1;
   margin: 0;
   font-size: 12px;
   color: var(--color-text-muted);
   text-align: center;
   padding: 8px 0;
-}
-
-@media (max-width: 900px) {
-  .overview { grid-template-columns: 1fr; }
 }
 </style>

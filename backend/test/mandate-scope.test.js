@@ -258,7 +258,8 @@ describe("mandate: harmful changes within a granted permission", () => {
         `/api/credentials/pending/${r.data.approvalId}/authorize`,
         {},
       );
-      assert.equal(late.status, 409);
+      // Its request went with the task: nothing left to approve.
+      assert.equal(late.status, 404);
     });
   });
 

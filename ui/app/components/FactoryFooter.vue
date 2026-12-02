@@ -148,6 +148,7 @@ const links = [
 .footer-legend-toggle {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   width: 100%;
   padding: 10px 20px;
@@ -166,14 +167,16 @@ const links = [
   width: 10px;
   height: 10px;
   flex-shrink: 0;
+  transform: rotate(-90deg); /* closed: points right, open: down */
   transition: transform 160ms ease;
 }
-.footer-legend.is-open .footer-legend-chevron { transform: rotate(90deg); }
+.footer-legend.is-open .footer-legend-chevron { transform: none; }
 
 .footer-legend-body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 18px;
   padding: 0 20px 14px;
 }

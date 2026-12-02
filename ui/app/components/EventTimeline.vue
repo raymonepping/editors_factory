@@ -12,7 +12,16 @@ const props = withDefaults(
   { defaultOpen: false },
 )
 
-const rows = computed(() => [...props.entries].reverse().slice(0, 200))
+// A finding arrives three times: the finding, Discovery's call to store it,
+// and the check that allowed that call. The finding is the one to read.
+const shown = computed(() =>
+  props.entries.filter(
+    (e) =>
+      !(e.type === 'audit_events' && e.tool_name === 'create_finding') &&
+      !(e.type === 'authority_decisions' && e.requested_action === 'finding.create'),
+  ),
+)
+const rows = computed(() => [...shown.value].reverse().slice(0, 200))
 
 function actionOf(e: TimelineEntry): string {
   switch (e.type) {
@@ -58,9 +67,9 @@ function timeOf(e: TimelineEntry): string {
 <template>
   <PanelShell title="Event timeline" collapsible storage-key="timeline" :default-open="defaultOpen" class="timeline-panel">
     <template #actions>
-      <span class="text-xs" style="color: var(--color-text-muted)">{{ entries.length }} events</span>
+      <span class="text-xs" style="color: var(--color-text-muted)">{{ shown.length }} events</span>
     </template>
-    <div class="timeline-scroll" role="log" aria-live="polite">
+    <div class="timeline-scroll" :class="{ 'is-page': defaultOpen }" role="log" aria-live="polite">
       <table class="timeline-table">
         <thead class="visually-hidden">
           <tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Result</th></tr>
@@ -90,6 +99,8 @@ function timeOf(e: TimelineEntry): string {
   overflow-y: auto;
   max-height: 420px;
 }
+/* On its own page the page scrolls, not a box inside it. */
+.timeline-scroll.is-page { max-height: none; }
 .timeline-table {
   width: 100%;
   border-collapse: collapse;

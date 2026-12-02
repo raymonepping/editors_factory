@@ -237,3 +237,10 @@ export function clearPendingApproval(approvalId) {
 export function clearPendingApprovals() {
   pendingApprovals.clear();
 }
+
+/** A task that ended can no longer use what it asked for: its requests go. */
+export function dropPendingApprovalsOf(taskId) {
+  const dropped = [...pendingApprovals.values()].filter((p) => p.taskId === taskId);
+  for (const p of dropped) pendingApprovals.delete(p.approvalId);
+  return dropped;
+}

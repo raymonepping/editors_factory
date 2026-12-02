@@ -61,9 +61,10 @@ function entriesFor(id: ActorId) {
 </template>
 
 <style scoped>
+/* Four agents, four equal columns; two by two when narrow. */
 .authority-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .authority-col {
   min-width: 0;
@@ -72,6 +73,12 @@ function entriesFor(id: ActorId) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.authority-col:last-child { border-right: none; }
+@media (max-width: 900px) {
+  .authority-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .authority-col:nth-child(2n) { border-right: none; }
+  .authority-col:nth-child(-n+2) { border-bottom: 1px solid var(--color-border-subtle); }
 }
 .authority-actor {
   font-size: 12px;

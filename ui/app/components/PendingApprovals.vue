@@ -12,25 +12,11 @@
 // — matching how the rest of this dashboard already lets the backend
 // enforce role checks instead of duplicating them here.
 import { apiErrorMessage } from '~/composables/useDemoApi'
-import type { PendingApproval } from '~/types/factory'
 
-const { getPendingApprovals, authorizeCredential } = useDemoApi()
-
-const pending = ref<PendingApproval[]>([])
+const { authorizeCredential } = useDemoApi()
+const { pendingApprovals: pending, refreshApprovals: refresh } = useEventStream()
 const authorizing = ref<string | null>(null)
 const errorMessage = ref<string | null>(null)
-let timer: ReturnType<typeof setInterval> | null = null
-
-async function refresh() {
-  try {
-    const { pending: rows } = await getPendingApprovals()
-    pending.value = rows
-  } catch {
-    // A viewer session still gets read_dashboard, so a fetch failure
-    // here is a real connectivity problem, not an auth gap — stay
-    // quiet rather than flash a spurious error on every poll tick.
-  }
-}
 
 async function authorize(approvalId: string) {
   authorizing.value = approvalId
@@ -49,17 +35,10 @@ async function authorize(approvalId: string) {
   }
 }
 
-onMounted(() => {
-  refresh()
-  timer = setInterval(refresh, 5000)
-})
-onUnmounted(() => {
-  if (timer) clearInterval(timer)
-})
 </script>
 
 <template>
-  <PanelShell v-if="pending.length" title="Pending credential approval" :alarm="true">
+  <PanelShell v-if="pending.length" title="Pending credential approval" :alarm="true" class="approvals-panel">
     <template #badge>
       <span class="state-pill tone-critical">{{ pending.length }} awaiting review</span>
     </template>

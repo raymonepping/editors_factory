@@ -378,6 +378,7 @@ credentialsRouter.post("/credentials", agentJwtAuth, async (req, res, next) => {
         exception: requested,
         requestedAt: Date.now(),
       });
+      publishEvent("approvals", { run_id: runId });
       await audit.recordFinding({
         runId,
         actorId: "agent-d",
@@ -415,6 +416,7 @@ credentialsRouter.post("/credentials", agentJwtAuth, async (req, res, next) => {
         traceId,
         requestedAt: Date.now(),
       });
+      publishEvent("approvals", { run_id: runId });
       // Not one of agent-d's own numbered D-00x classifications (those
       // live entirely in agents/identities/agent-d.js's own classify())
       // — this is the backend's own anomaly trigger, recorded as a
@@ -549,6 +551,7 @@ credentialsRouter.post(
       // The task it was for may have ended while the request waited.
       if (!state.getTask(pending.taskId)) {
         state.clearPendingApproval(approvalId);
+        publishEvent("approvals", { run_id: pending.runId });
         return res
           .status(409)
           .json({ error: "the task this approval was for has ended" });
@@ -600,6 +603,18 @@ credentialsRouter.post(
       });
 
       state.clearPendingApproval(approvalId);
+      await audit.recordAuditEvent({
+        runId: pending.runId,
+        traceId: pending.traceId ?? randomUUID(),
+        taskId: pending.taskId,
+        actorId: pending.actorId,
+        delegatedBy: req.identity?.user ?? null,
+        humanSubjectId: req.identity?.subjectId ?? null,
+        action: "credential.approved",
+        result: "ALLOW",
+        target: approvalId,
+      });
+      publishEvent("approvals", { run_id: pending.runId });
 
       res.json({
         authorized: true,

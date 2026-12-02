@@ -10,6 +10,8 @@ const props = defineProps<{
   riskState: 'NORMAL' | 'ELEVATED' | 'CRITICAL' | 'CONTAINED'
   credentialLedger: CredentialEvent[]
   eventCount: number
+  /** Requests waiting for a person. */
+  waitingCount: number
   open: boolean
 }>()
 const emit = defineEmits<{ 'update:open': [boolean] }>()
@@ -41,6 +43,7 @@ interface SidebarItem {
   exact?: boolean
   badge?: { color: string; label: string } | null
   count?: number
+  waiting?: number
   risk?: { color: string; label: string }
 }
 
@@ -50,7 +53,7 @@ const items = computed<SidebarItem[]>(() => {
     { to: '/dag', label: 'Micro-DAG' },
     { to: '/compare', label: 'Compare' },
     { to: '/records', label: 'Records' },
-    { to: '/credentials', label: 'Credentials', badge: credentialBadge.value },
+    { to: '/credentials', label: 'Credentials', badge: credentialBadge.value, waiting: props.waitingCount },
     { to: '/timeline', label: 'Timeline', count: props.eventCount },
   ]
   if (props.showAgentD) {
@@ -83,8 +86,11 @@ function closeOnNavigate() {
         @click="closeOnNavigate"
       >
         <span class="sidebar-item-label">{{ item.label }}</span>
+        <span v-if="item.waiting" class="sidebar-waiting mono" :aria-label="`${item.waiting} waiting for approval`">
+          {{ item.waiting }}
+        </span>
         <span
-          v-if="item.risk"
+          v-else-if="item.risk"
           class="sidebar-dot"
           :style="{ background: item.risk.color }"
           :aria-label="`Discovery status: ${item.risk.label}`"
@@ -104,6 +110,16 @@ function closeOnNavigate() {
 </template>
 
 <style scoped>
+.sidebar-waiting {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hue-amber) 16%, transparent);
+  color: var(--color-state-live);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
 /* Frosted left rail. The active item is a raised white chip, never a
  * coloured left border. */
 .app-sidebar {

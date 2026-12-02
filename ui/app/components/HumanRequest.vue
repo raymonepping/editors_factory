@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { RunState } from '~/composables/useEventStream'
+import type { RunOutcome, RunState } from '~/composables/useEventStream'
 import type { Profile } from '~/types/factory'
 
 defineProps<{
@@ -9,6 +9,7 @@ defineProps<{
   busy: boolean
   canOperate: boolean
   error: string | null
+  outcome: RunOutcome | null
 }>()
 const emit = defineEmits<{ run: []; reset: []; 'update:profile': [Profile] }>()
 </script>
@@ -37,6 +38,13 @@ const emit = defineEmits<{ run: []; reset: []; 'update:profile': [Profile] }>()
         <ResetButton :disabled="busy || !canOperate" @reset="emit('reset')" />
         <RunStatus :run="run" />
       </div>
+      <div v-if="outcome" class="run-outcome" :class="`is-${outcome.tone}`" role="status">
+        <p class="run-outcome-headline">{{ outcome.headline }}</p>
+        <p class="run-outcome-cause">
+          {{ outcome.cause }}
+          <NuxtLink to="/compare" class="run-outcome-link">Compare BAD and GOOD</NuxtLink>
+        </p>
+      </div>
       <p v-if="!canOperate" class="console-note">View only: a factory-operator starts and resets runs.</p>
       <p v-if="error" class="console-note is-error" role="alert">{{ error }}</p>
     </div>
@@ -55,6 +63,36 @@ const emit = defineEmits<{ run: []; reset: []; 'update:profile': [Profile] }>()
   font-size: 14px;
   line-height: 1.5;
 }
+/* The run's result: the sentence the audience waits for, in the run's colour. */
+.run-outcome {
+  padding-top: 16px;
+  border-top: var(--border-width) solid var(--color-border-subtle);
+}
+.run-outcome-headline {
+  margin: 0;
+  font-size: clamp(24px, 2.4vw, 34px);
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.run-outcome.is-critical .run-outcome-headline { color: var(--color-state-critical); }
+.run-outcome.is-ok .run-outcome-headline { color: var(--color-state-healthy); }
+.run-outcome.is-warning .run-outcome-headline { color: var(--color-state-warning); }
+.run-outcome-cause {
+  margin: 6px 0 0;
+  max-width: 70ch;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--color-text-primary);
+}
+.run-outcome-link {
+  margin-left: 6px;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.run-outcome-link:hover { color: var(--color-text-primary); }
 .console-note { margin: 0; font-size: 13px; color: var(--color-text-muted); }
 .console-note.is-error { color: var(--color-state-critical); }
 </style>

@@ -80,7 +80,7 @@ function revokedLabel(c: CredentialEvent): string {
         Renewed {{ active.renewal_count }}×<template v-if="active.last_renewed_at">, last {{ formatTtl(Math.max(0, Math.round((now - new Date(active.last_renewed_at).getTime()) / 1000))) }} ago</template>
       </div>
     </div>
-    <div v-else class="ledger-empty">No active credential — Agent C has not requested one this run.</div>
+    <div v-else class="ledger-empty">No credential right now.</div>
 
     <ul class="ledger-history">
       <li v-for="c in history" :key="c.credential_event_id" class="ledger-row">

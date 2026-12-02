@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Overview says what a run did to the data, in one sentence in the hero ("5 orders deleted.", "5 orders quarantined, nothing deleted.", "Nothing repaired."). Each agent card lists what that agent did; a request waiting for a person shows on the Overview, on the Corrector's card and in the sidebar. Approvals and expired requests are recorded (`credential.approved`, `credential.approval_expired`), and a request ends with its task.
 - `START-HERE.md`: from a clone to a running Factory, and what to do after a `git pull`. `make verify-prereqs` checks the machine, `make first-run` does the whole first-time setup, `make update` puts a new version into service, `make vault-approle-sync` writes and renews the AppRole identities in `.env`.
 - `npm --prefix ui run test:ui`: 22 checks of the built dashboard against a stand-in API. `backend/test/hardening.test.js`: one check per audit finding.
 - `.env.example` is in the repository (it was ignored), with the rotator's and the control-group authorizer's settings.
@@ -67,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Timeline showed every finding three times, Timeline and Discovery scrolled inside a box on their own pages, Role limits left one agent alone on a row, and Compare's dates followed the browser's locale.
 - A fresh clone could not be set up: nothing created the v3 signing key, `vault-secrets-bootstrap` took the missing KV mount for a refusal, and the first KV writes met check-and-set. All three are fixed and proven on an empty cluster.
 - Two license files were required that license nothing: `VAULT_LICENSE` in `.env` is the only source. `VAULT_LICENSE_ENT` and `FACTORY_VAULT_SECRET_ID`, which nothing read, are gone.
 - `agents-secrets-sync.sh` worked on macOS only.
