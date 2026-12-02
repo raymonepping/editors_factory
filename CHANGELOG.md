@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `README.md` lists `make upgrade`, and says the licence comes from `VAULT_LICENSE` in `.env`, not from licence files.
 - `make up` prepared Vault's TLS twice, and warned "No resource found to remove" for an Ollama container that never existed when Ollama runs on the Mac.
 - The volume restore in `docs/troubleshooting.md` created volumes without Compose's labels, so every later `make up` warned that each one "was not created by Docker Compose". It now sets them.
 

@@ -38,7 +38,7 @@ The project uses Podman Compose to run:
 - an Express orchestration and policy API;
 - a Nuxt dashboard with a live event stream.
 
-Vault Enterprise license files and values are required. No cloud model provider is needed.
+A Vault Enterprise licence is required, as `VAULT_LICENSE` in `.env`. No cloud model provider is needed.
 
 ## Common commands
 
@@ -49,6 +49,7 @@ make demo-bad    # Run the overprivileged profile
 make reset       # Revoke leases and restore the demo baseline
 make demo-good   # Run the bounded profile
 make down        # Stop all stacks in reverse order
+make upgrade     # Pull the latest version from GitHub and put it into service
 ```
 
 On a clean checkout, `make first-run` does the first-time provisioning; see [START-HERE](START-HERE.md).
