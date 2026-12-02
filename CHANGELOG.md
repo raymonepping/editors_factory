@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `make upgrade`: pulls the latest version from GitHub (fast-forward only), lists the new commits, then runs `make up`, `make update` and `make status`. It changes nothing when tracked files were edited or nothing is new.
 
+### Changed
+
+- `make infra-migrate` (and so `make update` and `make upgrade`) applies only new or edited migrations, and prints one line when there are none. Applied files are recorded with their checksum in `factory_meta.migrations`, a schema the demo's database roles cannot reach. Postgres notices are no longer shown; errors still are, and stop the run.
+
 ### Fixed
 
 - `README.md` lists `make upgrade`, and says the licence comes from `VAULT_LICENSE` in `.env`, not from licence files.

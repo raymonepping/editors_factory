@@ -150,7 +150,7 @@ Each span carries `factory.run_id`, `factory.node_key`/`factory.node_id`, and `f
 
 ## Database maintenance
 
-Migrations are ordered SQL files under `backend/src/migrations/` and are designed for repeat application:
+Migrations are ordered SQL files under `backend/src/migrations/` and are designed for repeat application. `make infra-migrate` records each applied file with its checksum in `factory_meta.migrations` and runs a file again only when it is new or was edited; with nothing to do it prints "Database schema up to date". To force a file to run again, delete its row from that table.
 
 ```sh
 make infra-migrate

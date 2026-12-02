@@ -81,12 +81,8 @@ endef
 
 $(foreach stack,$(filter-out vault ollama ui identity,$(STACKS)),$(eval $(call STACK_TARGETS,$(stack))))
 
-infra-migrate: ## Apply backend/src/migrations/*.sql to factory-postgres (idempotent, ordered)
-	@for f in backend/src/migrations/*.sql; do \
-		echo "-- applying $$f"; \
-		podman exec -i factory-postgres psql -U "$$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" \
-			-d "$$(grep '^POSTGRES_DB=' .env | cut -d= -f2-)" -v ON_ERROR_STOP=1 < "$$f" || exit $$?; \
-	done
+infra-migrate: ## Apply new or edited backend/src/migrations/*.sql to factory-postgres (ordered)
+	@./scripts/infra-migrate.sh
 
 infra-seed: ## Apply scripts/seed.sql to factory-postgres (idempotent — safe to rerun)
 	@podman exec -i factory-postgres psql -U "$$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" \
