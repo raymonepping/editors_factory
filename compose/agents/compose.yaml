@@ -21,7 +21,7 @@ x-agent-common: &agent-common
   build:
     context: ../../agents
     dockerfile: Containerfile
-  image: factory-agent:local
+  image: localhost/factory-agent:local # one name, whether compose or podman builds it
   restart: unless-stopped
   # Wave 5 hardening (prompts/improvements/01_01_improvement.md) — same
   # pattern already proven for compose/vault/compose.yaml's vault-agent

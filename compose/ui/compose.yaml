@@ -11,7 +11,7 @@ services:
     build:
       context: ../../ui
       dockerfile: Containerfile
-    image: factory-ui:local
+    image: localhost/factory-ui:local # one name, whether compose or podman builds it
     container_name: factory-ui
     hostname: ui
     environment:

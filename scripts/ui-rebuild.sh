@@ -21,8 +21,8 @@ done
 ARCHIVE=$(mktemp /tmp/factory-ui-build.XXXXXX)
 trap 'rm -f "$ARCHIVE"' EXIT HUP INT TERM
 tar -C "$UI_DIR" --exclude=node_modules --exclude=.nuxt --exclude=.output --exclude=test-results --exclude=playwright-report --exclude=.env --exclude=.playwright-cli --exclude=.artifacts --exclude=.claude --exclude=.agents -czf "$ARCHIVE" .
-echo 'Building factory-ui:local…'
-podman build --format docker --platform "linux/$(uname -m | sed 's/x86_64/amd64/')" -t factory-ui:local -f Containerfile - <"$ARCHIVE"
+echo 'Building localhost/factory-ui:local…'
+podman build --format docker --platform "linux/$(uname -m | sed 's/x86_64/amd64/')" -t localhost/factory-ui:local -f Containerfile - <"$ARCHIVE"
 echo 'Recreating factory-ui…'
 "$SCRIPT_DIR/compose.sh" ui up -d --no-deps --force-recreate ui
 WAIT=0
