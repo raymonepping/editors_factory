@@ -61,7 +61,9 @@ step "7/8 Sign-in (OpenLDAP and Keycloak, the slow one)"
 make identity-bootstrap
 
 step "8/8 Model, API, agents and dashboard (the first time this downloads and builds)"
-make ollama-up api-up agents-up ui-up
+make ollama-up
+# Built from this folder's code, also where images of that name exist.
+for stack in api agents ui; do ./scripts/compose.sh "$stack" up -d --build; done
 healthy factory-api 120
 healthy factory-ui 120
 

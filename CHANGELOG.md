@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A second copy of the repository on the same Mac, tested from a fresh pull: `make verify-prereqs` said READY while another copy's containers or Vault data were there, and `make first-run` started images built from the other copy's code. It now names the other copy, refuses Vault data whose keys are not in this folder, and always builds. START-HERE says how to start again from nothing, and that the first run is slower. `docs/troubleshooting.md` covers two copies on one Mac, and restoring the volumes from a backup (including the folder owner `podman volume import` leaves wrong).
 - `make vault-secrets-bootstrap` failed on a lab whose v3 signing key was not in Terraform state. The key now lives outside Terraform (a `removed` block forgets it without deleting it): the script writes it with check-and-set when it is missing. Terraform 1.7 or newer.
 - The Timeline showed every finding three times, Timeline and Discovery scrolled inside a box on their own pages, Role limits left one agent alone on a row, and Compare's dates followed the browser's locale.
 - A fresh clone could not be set up: nothing created the v3 signing key, `vault-secrets-bootstrap` took the missing KV mount for a refusal, and the first KV writes met check-and-set. All three are fixed and proven on an empty cluster.

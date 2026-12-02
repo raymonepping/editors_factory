@@ -140,3 +140,45 @@ make demo-good
 ```
 
 If a destructive operation succeeds under GOOD, preserve the evidence and stop. That result indicates a security regression in policy, Vault configuration, or PostgreSQL grants.
+
+## Two copies of the repository on one Mac
+
+Both copies use the same container names, ports and volume names (`factory-*`). A second copy started next to the first one does not get a lab of its own: it finds the first copy's volumes, and its Vault refuses to start, because the keys for that Vault are in the other folder's `.secrets/vault/`.
+
+`make verify-prereqs` reports both cases: "another copy of The Factory is running, in <folder>", and "this machine already has a Factory Vault, and its keys are not in this folder". Use one copy at a time. To try a fresh pull on a Mac that already runs the lab, back up the first copy's volumes, remove them, test, and restore them afterwards (next section).
+
+`make first-run` builds the API, agent and dashboard images from its own folder. Before 2026-12-02 it started whatever images of that name were already there, built from the other copy's code.
+
+## Restoring the volumes from a backup
+
+```sh
+# Backup, with the stack down:
+mkdir -p backups/volumes && chmod 700 backups/volumes
+for v in $(podman volume ls --format '{{.Name}}' | grep '^factory-' | grep -v ollama); do
+  podman volume export "$v" --output "backups/volumes/$v.tar"
+done
+
+# Restore, with the stack down:
+for f in backups/volumes/*.tar; do
+  v=$(basename "$f" .tar)
+  podman volume rm "$v" 2>/dev/null; podman volume create "$v" && podman volume import "$v" "$f"
+done
+```
+
+The backup holds secrets in plain text (identity passwords, AppRole IDs). Keep it private, and delete it when it is no longer needed.
+
+`podman volume import` restores the files with their owners, but leaves each volume's own top folder owned by root. Containers that run as an ordinary user then cannot write there. Seen on 2026-12-02: `vault-rotator` restarted over and over with `chmod: /run/approle: Operation not permitted`; Vault, Vault Agent and the identity volumes would have failed on their next new file. PostgreSQL and OpenLDAP fix their own folder on start. Give every top folder the owner of its files before `make up`:
+
+```sh
+args=(); cmds=""
+for f in backups/volumes/*.tar; do
+  v=$(basename "$f" .tar)
+  owner=$(tar -tvf "$f" | grep -v '^d' | head -1 | awk '{print $3":"$4}')
+  args+=(-v "$v:/v/$v"); cmds="$cmds chown $owner /v/$v;"
+done
+podman run --rm --user 0 "${args[@]}" --entrypoint sh \
+  docker.io/hashicorp/vault-enterprise:2.1.1-ent -c "$cmds chmod 700 /v/factory-vault_vault-approle-credentials"
+make up
+```
+
+The restore worked when Vault unseals with this folder's keys, `/api/health` reports Vault and the database as ok, and Compare shows the runs from before the backup.

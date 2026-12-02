@@ -86,11 +86,20 @@ else
 fi
 
 echo "3. Ports"
+# The folder a running Factory container was started from.
+copy_of() {
+  podman inspect "$1" --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null |
+    sed 's|/compose/[^/]*$||'
+}
+
 check_port() { # port, what to do when something else has it
-  local owner
+  local owner copy
   owner=$(podman ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | awk -v p=":$1->" 'index($0, p) {print $1; exit}')
+  copy=$([ -n "$owner" ] && copy_of "$owner")
   case "$owner" in
-  factory-*) ok "$1 (in use by $owner)" ;;
+  factory-*) if [ "$copy" = "$PWD" ]; then ok "$1 (in use by $owner)"; else
+    other_copy=$copy
+  fi ;;
   ?*) bad "port $1 is taken by container $owner" "stop that project first" ;;
   *)
     if (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; then
@@ -101,7 +110,16 @@ check_port() { # port, what to do when something else has it
     ;;
   esac
 }
+other_copy=
 for port in 3000 3001 5432 8085 8088 18190 18200 18201 18202; do check_port "$port"; done
+[ -z "$other_copy" ] || bad "another copy of The Factory is running, in $other_copy" "cd $other_copy && make down"
+
+# Volumes do not record their folder, but Vault data without its keys here
+# belongs to another copy, or to an attempt whose keys are gone.
+if podman volume exists factory-vault_vault-1-data 2>/dev/null && [ ! -s .secrets/vault/cluster-init.json ]; then
+  bad "this machine already has a Factory Vault, and its keys are not in this folder" \
+    "use the copy it belongs to; or, if you are sure it is not needed, see \"Start again from nothing\" in START-HERE.md"
+fi
 
 echo "4. Your settings (.env)"
 if [ ! -f .env ]; then

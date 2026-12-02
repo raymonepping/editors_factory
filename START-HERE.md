@@ -65,7 +65,7 @@ You need a Mac with Apple silicon, 32 GB of memory, 60 GB of free disk, and half
 - [ ] **8. Open <http://localhost:3000> and sign in.** User `raymon` or `barend` can do everything, `claire` can only look. Their passwords are in `compose/identity/ldap/bootstrap.ldif`.
 
 - [ ] **9. Try it.**
-  - Press **Run**. Wait for *Finished*.
+  - Press **Run**. Wait for *Finished*. The first run takes a few minutes: the model is loading. After that, about a minute.
   - Press **Reset** (twice). Always reset between two runs: a repaired factory has nothing to repair.
   - Switch from GOOD to BAD. Press **Run**. Wait for *Finished*.
   - Open **Compare**.
@@ -111,6 +111,17 @@ Before a demo: plug in the power, and free the model's memory with `ollama stop 
 - Never commit or send `.env`, `.secrets/` or `vault-tls/`.
 - Never delete `.secrets/`. It holds the only keys to your Vault: without it you start over.
 - Never run `podman system prune --volumes`. It deletes the Vault and the database, of every project.
+
+## Start again from nothing
+
+Only when you want to throw everything away: the Vault, its keys, the database and the sign-in accounts. Not for a normal problem.
+
+```sh
+make down
+podman volume ls --format '{{.Name}}' | grep '^factory-' | grep -v ollama | xargs podman volume rm
+rm -rf .secrets vault-tls
+make first-run
+```
 
 ## Every two months
 
