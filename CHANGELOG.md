@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `make upgrade`: pulls the latest version from GitHub (fast-forward only), lists the new commits, then runs `make up`, `make update` and `make status`. It changes nothing when tracked files were edited or nothing is new.
+- `docs/performance.md`: five timed GOOD runs with the model on the Mac (median 60.2 s, 5 of 5 repaired) and in the container (median 73.7 s, 4 of 5).
 
 ### Changed
 
