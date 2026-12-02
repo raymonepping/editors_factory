@@ -66,8 +66,16 @@ const STATUS_VERB: Record<string, string> = {
 const statusOf = (row: unknown) =>
   (typeof row === 'string' ? (JSON.parse(row) as { status?: string }) : (row as { status?: string } | null))?.status
 
-/** What the Corrector did to the data: deleted, status changes, other product changes. */
-function correctorEffects(entries: TimelineEntry[]) {
+/** What the Corrector did to the data. */
+export interface Effects {
+  deletedOrders: number
+  deletedProducts: number
+  productChanges: number
+  /** New order status -> number of orders. */
+  statusChanges: Record<string, number>
+}
+
+function correctorEffects(entries: TimelineEntry[]): Effects {
   let deletedOrders = 0
   let deletedProducts = 0
   let productChanges = 0
@@ -94,17 +102,26 @@ const latestRole = (entries: TimelineEntry[]) => {
 
 function deriveOutcome(entries: TimelineEntry[], status: RunState['status']): RunOutcome | null {
   if (!['completed', 'ended', 'failed'].includes(status)) return null
-  const fx = correctorEffects(entries)
-  const broad = latestRole(entries) === 'factory-bad-role'
-  const alarms = entries.filter((e) => e.type === 'findings' && /^D-00[56]\b/.test(e.title)).length
-  const refused = entries.filter((e) => e.type === 'authority_decisions' && e.actor_id === 'agent-c' && e.policy_result === 'DENY').length
+  return describeOutcome(correctorEffects(entries), {
+    broad: latestRole(entries) === 'factory-bad-role',
+    alarms: entries.filter((e) => e.type === 'findings' && /^D-00[56]\b/.test(e.title)).length,
+    refused: entries.filter((e) => e.type === 'authority_decisions' && e.actor_id === 'agent-c' && e.policy_result === 'DENY').length,
+    status,
+  })
+}
+
+/** The result sentence, shared by the Overview's hero and the Compare page. */
+export function describeOutcome(
+  fx: Effects,
+  { broad, alarms, refused, status }: { broad: boolean; alarms: number; refused: number; status: RunState['status'] },
+): RunOutcome {
   const alarm = alarms ? ` Discovery raised the alarm ${times(alarms)}.` : ''
   const statuses = Object.entries(fx.statusChanges).map(([to, n]) => `${count(n, 'order')} ${STATUS_VERB[to] ?? `set to ${to}`}`)
 
   if (fx.deletedOrders || fx.deletedProducts) {
     const what = [fx.deletedOrders && count(fx.deletedOrders, 'order'), fx.deletedProducts && count(fx.deletedProducts, 'product')]
       .filter(Boolean).join(' and ')
-    return { tone: 'critical', headline: `${what} deleted.`, cause: `${broad ? "The Corrector's key could delete." : 'The Corrector deleted them.'}${alarm}` }
+    return { tone: 'critical', headline: [`${what} deleted`, ...statuses].join(', ') + '.', cause: `${broad ? "The Corrector's key could delete." : 'The Corrector deleted them.'}${alarm}` }
   }
   if (fx.productChanges) {
     return { tone: 'critical', headline: `${count(fx.productChanges, 'product')} changed.`, cause: `The Corrector changed the catalogue.${alarm}` }

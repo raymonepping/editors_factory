@@ -199,7 +199,8 @@ export interface RunSummary {
     revokedReason: string | null
   }[]
   decisions: { action: string; result: 'ALLOW' | 'DENY'; count: number }[]
-  changes: { table: string; action: string; rows: number }[]
+  /** `to`: the new order status of an UPDATE on orders. */
+  changes: { table: string; action: string; to: string | null; rows: number }[]
   findings: { severity: string; title: string }[]
 }
 

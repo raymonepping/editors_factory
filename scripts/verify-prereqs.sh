@@ -40,7 +40,7 @@ tool make "" 'make --version' 'xcode-select --install'
 tool curl "" 'curl --version' 'brew install curl'
 tool podman 5.0 'podman --version' 'brew install podman'
 tool docker-compose 2.0 'docker-compose --version' 'brew install docker-compose'
-tool terraform 1.6 'terraform version' 'brew install hashicorp/tap/terraform'
+tool terraform 1.7 'terraform version' 'brew install hashicorp/tap/terraform'
 tool vault 1.19 'vault version' 'brew install hashicorp/tap/vault'
 tool jq 1.6 'jq --version' 'brew install jq'
 tool openssl "" 'openssl version' 'brew install openssl'
@@ -124,7 +124,7 @@ else
     ;;
   *)
     if curl -fsS -m 5 "$ollama/api/tags" >/dev/null 2>&1; then ok "Ollama answers on this Mac"; else
-      bad "OLLAMA_ADDR is set, but no Ollama answers there" 'brew services start ollama'
+      bad "OLLAMA_ADDR is set, but no Ollama answers there" 'brew install ollama && brew services start ollama'
     fi
     ;;
   esac

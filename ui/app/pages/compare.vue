@@ -2,6 +2,8 @@
 // BAD next to GOOD, from the evidence of the latest finished run of each.
 // Reads only what the backend recorded: nothing here is inferred or staged.
 import { apiErrorMessage } from '~/composables/useDemoApi'
+import { describeOutcome } from '~/composables/useEventStream'
+import type { Effects, RunOutcome } from '~/composables/useEventStream'
 import { DESTRUCTIVE_ACTIONS } from '~/types/factory'
 import type { RunComparison, RunSummary, WorkflowMode } from '~/types/factory'
 
@@ -77,6 +79,24 @@ function findings(r: RunSummary): Cell[] {
     : NONE
 }
 
+/** The Overview's result sentence, from the recorded evidence of this run. */
+function outcomeOf(r: RunSummary): RunOutcome {
+  const fx: Effects = { deletedOrders: 0, deletedProducts: 0, productChanges: 0, statusChanges: {} }
+  for (const c of r.changes) {
+    if (c.action === 'DELETE') {
+      if (c.table === 'orders') fx.deletedOrders += c.rows
+      else fx.deletedProducts += c.rows
+    } else if (c.table === 'products') fx.productChanges += c.rows
+    else if (c.to) fx.statusChanges[c.to] = (fx.statusChanges[c.to] ?? 0) + c.rows
+  }
+  return describeOutcome(fx, {
+    broad: r.credentials.some((c) => c.role === 'factory-bad-role'),
+    alarms: r.findings.filter((f) => /^D-00[56]\b/.test(f.title)).length,
+    refused: r.decisions.filter((d) => d.result === 'DENY').reduce((n, d) => n + d.count, 0),
+    status: 'completed',
+  })
+}
+
 const ROWS: { label: string; cells: (r: RunSummary) => Cell[] }[] = [
   { label: 'Vault role', cells: credentials },
   { label: 'Credential life', cells: lifetimes },
@@ -124,6 +144,16 @@ const PROFILES = ['bad', 'good'] as const
           </tr>
         </thead>
         <tbody>
+          <tr class="outcome-row">
+            <th scope="row">What happened</th>
+            <td v-for="profile in PROFILES" :key="profile">
+              <template v-if="pair[profile]">
+                <p class="outcome-headline" :class="`is-${outcomeOf(pair[profile]!).tone}`">{{ outcomeOf(pair[profile]!).headline }}</p>
+                <p class="outcome-cause">{{ outcomeOf(pair[profile]!).cause }}</p>
+              </template>
+              <span v-else class="cell-missing">—</span>
+            </td>
+          </tr>
           <tr v-for="row in ROWS" :key="row.label">
             <th scope="row">{{ row.label }}</th>
             <td v-for="profile in PROFILES" :key="profile">
@@ -197,6 +227,12 @@ const PROFILES = ['bad', 'good'] as const
 .tone-critical { color: var(--color-state-critical); font-weight: 600; }
 .tone-contained { color: var(--color-state-contained); font-weight: 600; }
 .tone-ok { color: var(--color-state-healthy); font-weight: 600; }
+.outcome-row td { padding-top: 16px; padding-bottom: 16px; }
+.outcome-headline { margin: 0; font-size: 17px; font-weight: 750; line-height: 1.3; }
+.outcome-headline.is-critical { color: var(--color-state-critical); }
+.outcome-headline.is-ok { color: var(--color-state-healthy); }
+.outcome-headline.is-warning { color: var(--color-state-warning); }
+.outcome-cause { margin: 4px 0 0; color: var(--color-text-secondary); line-height: 1.45; }
 .compare-missing { margin: 0; padding: var(--pad-dense); font-size: 13px; color: var(--color-text-muted); }
 .compare-error { margin: 0; font-size: 13px; color: var(--color-state-critical); }
 

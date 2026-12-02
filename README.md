@@ -33,7 +33,7 @@ The project uses Podman Compose to run:
 - Vault Agent with AppRole auto-authentication;
 - PostgreSQL with Vault-issued dynamic credentials;
 - OpenLDAP and Keycloak for human sign-in and role enforcement;
-- Ollama with `qwen3:4b-instruct` by default;
+- Ollama on the Mac with `qwen3.5:9b` (or `qwen3:4b-instruct` in a container);
 - four isolated Node.js agent containers;
 - an Express orchestration and policy API;
 - a Nuxt dashboard with a live event stream.

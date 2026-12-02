@@ -79,18 +79,6 @@ cli_operator_token=$(current_or secret/backend/cli-operator-token value openssl 
 oidc_client_secret=$(current_or secret/identity/oidc-client-secret value openssl rand -hex 24)
 ldap_admin_password=$(current_or secret/identity/ldap-admin-password value openssl rand -hex 24)
 keycloak_admin_password=$(current_or secret/identity/keycloak-admin-password value openssl rand -hex 24)
-# prompts/v3/03_01: unlike every value above, this one is never
-# randomly generated here — it must be a real RSA private key matching
-# the public key registered in the v3 oauth-resource-server profile
-# (terraform/vault-platform/v3-root-credential-path.tf). Generated once
-# via `openssl genrsa` into .secrets/vault/v3-jwt-signing-key.pem
-# (gitignored); this reads the current Vault value if one already
-# exists (idempotent pass-through, same as every value above), else
-# falls back to that generated file rather than to a random value, which
-# would produce a value that
-# doesn't match the registered public key at all.
-v3_jwt_signing_key=$(current_or secret/backend/v3-jwt-signing-key value cat "$VAULT_PROJECT_ROOT/.secrets/vault/v3-jwt-signing-key.pem")
-
 # terraform/vault-secrets/main.tf's own provider block already declares
 # namespace = "factory" — leaving VAULT_NAMESPACE=factory set here too
 # doubly-scopes the vault-admin token (root-homed) and breaks its
@@ -109,9 +97,24 @@ export TF_VAR_cli_operator_token="$cli_operator_token"
 export TF_VAR_oidc_client_secret="$oidc_client_secret"
 export TF_VAR_ldap_admin_password="$ldap_admin_password"
 export TF_VAR_keycloak_admin_password="$keycloak_admin_password"
-export TF_VAR_v3_jwt_signing_key="$v3_jwt_signing_key"
 VAULT_TOKEN=$(cat "$ADMIN_TOKEN_FILE") \
   terraform -chdir=terraform/vault-secrets apply -auto-approve
+
+# The v3 signing key, outside Terraform (terraform/vault-secrets/secrets.tf):
+# written once, from the key vault-prepare.sh generated, and never replaced.
+# It must match the public key registered in terraform/vault-platform.
+export VAULT_TOKEN VAULT_NAMESPACE=factory
+VAULT_TOKEN=$(cat "$ADMIN_TOKEN_FILE")
+if ! err=$(vault kv get -field=value secret/backend/v3-jwt-signing-key 2>&1 >/dev/null); then
+  grep -qiE 'no value found|not present in secret' <<<"$err" || {
+    echo "$err" >&2
+    exit 1
+  }
+  vault kv put -cas=0 secret/backend/v3-jwt-signing-key \
+    value=@"$VAULT_STATE/v3-jwt-signing-key.pem" >/dev/null
+  echo "v3 signing key written to Vault KV."
+fi
+unset VAULT_TOKEN VAULT_NAMESPACE
 
 echo
 echo "Vault KV seeded. Next steps on a fresh cluster:"

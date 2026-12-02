@@ -2,22 +2,23 @@
 
 Do the steps in order. Copy, paste, read what it says. That is all.
 
-You need a Mac with 32 GB of memory, 60 GB of free disk, and half an hour to an hour for the first time, most of it waiting for downloads.
+You need a Mac with Apple silicon, 32 GB of memory, 60 GB of free disk, and half an hour to an hour for the first time, most of it waiting for downloads.
 
 ## The first time
 
 - [ ] **1. Install the tools.** You need [Homebrew](https://brew.sh).
 
   ```sh
-  brew install git jq openssl python curl podman docker-compose
+  brew install git jq openssl python curl podman docker-compose ollama
   brew install hashicorp/tap/terraform hashicorp/tap/vault
   ```
 
-- [ ] **2. Start Podman.** It runs the containers. Skip the first line if you already have a Podman machine.
+- [ ] **2. Start Podman and Ollama.** Podman runs the containers, Ollama runs the AI model on the Mac's own graphics chip. Skip the first line if you already have a Podman machine.
 
   ```sh
   podman machine init --cpus 8 --memory 16384 --disk-size 100
   podman machine start
+  brew services start ollama
   ```
 
 - [ ] **3. Get the code.** Not into `Documents`, `Desktop` or `Downloads`: macOS can stop Podman from reading those.
@@ -82,7 +83,7 @@ You need a Mac with 32 GB of memory, 60 GB of free disk, and half an hour to an 
 
 `make demo-bad` and `make demo-good` return at once; the run goes on. Wait for *Finished* on the dashboard before `make reset`.
 
-Before a demo: plug in the power. Then `make demo-bad`, `make reset`, `make demo-good`, `make reset`.
+Before a demo: plug in the power, and free the model's memory with `ollama stop qwen3.5:9b` (it grows over many runs). Then `make demo-bad`, `make reset`, `make demo-good`, `make reset`.
 
 ## After a `git pull`
 
@@ -96,9 +97,10 @@ Before a demo: plug in the power. Then `make demo-bad`, `make reset`, `make demo
 ## It does not work
 
 - **First, always:** `make verify-prereqs`
-- **After a restart of the Mac:** `podman machine start`, then `make up`
+- **After a restart of the Mac:** `podman machine start`, then `make up`. Ollama starts by itself.
 - **After the Mac was asleep:** `make up`
-- **A run says *Ended early*:** the model forgot to hand the work on. Press Run again. The small default model does this now and then; a bigger one on the Mac's own graphics chip is more reliable ("Run the model on the Mac" in [Operations](docs/operations.md)).
+- **A run says *Ended early*:** the model forgot to hand the work on. Press Run again.
+- **Less than 32 GB, or a run is very slow:** use the small model in a container instead. `.env` says how, right under `OLLAMA_MODEL`.
 - **Login or token errors:** usually Podman's clock. `make verify-prereqs` shows it, with the command that fixes it.
 - **The dashboard shows the old version:** `make update`
 - **Something is red in `make status`:** `podman logs` and its name, for example `podman logs factory-api`

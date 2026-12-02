@@ -52,13 +52,15 @@ resource "vault_kv_secret_v2" "keycloak_admin_password" {
   })
 }
 
-resource "vault_kv_secret_v2" "v3_jwt_signing_key" {
-  mount = vault_mount.secret.path
-  name  = "backend/v3-jwt-signing-key"
-  # On a cluster that had cas_required before this key existed, the first
-  # write is refused (main.tf). Write it with `vault kv put -cas=0` there; it
-  # then stays outside this state, and an apply of this one resource fails.
-  data_json = jsonencode({
-    value = var.v3_jwt_signing_key
-  })
+# The v3 signing key (backend/v3-jwt-signing-key) is not managed here.
+# scripts/vault-secrets-bootstrap.sh writes it with `vault kv put -cas=0`
+# when it is missing: this provider cannot write a first version under
+# cas_required, so on some clusters it never reached this state at all.
+# `removed` forgets it where it did, without deleting the secret.
+removed {
+  from = vault_kv_secret_v2.v3_jwt_signing_key
+
+  lifecycle {
+    destroy = false
+  }
 }

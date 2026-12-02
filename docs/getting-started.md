@@ -10,7 +10,7 @@ Install these tools on the host:
 
 - Podman with a running Podman machine;
 - a Compose provider compatible with `podman compose`;
-- Terraform 1.6 or newer;
+- Terraform 1.7 or newer;
 - the Vault CLI;
 - Node.js 22 or newer and npm;
 - `curl`, `jq`, and OpenSSL;

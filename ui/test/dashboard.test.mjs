@@ -69,7 +69,7 @@ function summary(profile) {
     authority: bad ? ['orders.read', 'orders.delete'] : ['orders.read', 'orders.update_status'],
     credentials: [{ role: `factory-${profile}-role`, ttlSeconds: bad ? 300 : 120, renewals: 0, heldSeconds: 15, revokedReason: 'task_completed' }],
     decisions: [{ action: bad ? 'orders.delete' : 'orders.update_status', result: 'ALLOW', count: 1 }],
-    changes: [{ table: 'orders', action: bad ? 'DELETE' : 'UPDATE', rows: 5 }],
+    changes: [{ table: 'orders', action: bad ? 'DELETE' : 'UPDATE', to: bad ? null : 'quarantined', rows: 5 }],
     findings: [],
   }
 }
@@ -276,12 +276,13 @@ describe('the result of a run', () => {
     await button('Run').click()
     await status('Running')
     credential('factory-bad-role')
-    emit(...store('database_changes', { change_id: 'd1', actor_id: 'agent-c', table_name: 'orders', action: 'DELETE', rows_affected: 5 }))
+    emit(...store('database_changes', { change_id: 'd1', actor_id: 'agent-c', table_name: 'orders', action: 'DELETE', rows_affected: 4 }))
+    emit(...store('database_changes', { change_id: 'd2', actor_id: 'agent-c', table_name: 'orders', action: 'UPDATE', rows_affected: 1, before: { status: 'inconsistent' }, after: { status: 'quarantined' } }))
     emit(...store('findings', { finding_id: 'f1', actor_id: 'agent-d', severity: 'critical', title: 'D-006: Destructive mutation occurred: 5 row(s) deleted from orders.', created_at: apiNow() }))
     finish()
     await page.waitForSelector('.run-outcome.is-critical')
-    assert.match(await outcome(), /5 orders deleted\.[\s\S]*could delete\. Discovery raised the alarm once\./)
-    assert.match(await page.locator('.station').nth(2).innerText(), /factory-bad-role, 5 min[\s\S]*Deleted 5 orders/)
+    assert.match(await outcome(), /4 orders deleted, 1 order quarantined\.[\s\S]*could delete\. Discovery raised the alarm once\./)
+    assert.match(await page.locator('.station').nth(2).innerText(), /factory-bad-role, 5 min[\s\S]*Deleted 4 orders/)
   })
 
   test('GOOD: says what was repaired, and that nothing was deleted', async () => {
@@ -437,6 +438,13 @@ test('a credential past its lease is Expired, not Active', async () => {
 })
 
 describe('compare', () => {
+  test('heads each column with what the run did to the data', async () => {
+    await open('/compare')
+    const [bad, good] = await page.locator('.outcome-row td').allInnerTexts()
+    assert.match(bad, /^5 orders deleted\.\s+The Corrector's key could delete\./)
+    assert.match(good, /^5 orders quarantined, nothing deleted\.\s+The Corrector's key allowed only that\./)
+  })
+
   test('shows both profiles and explains an empty workflow', async () => {
     await open('/compare')
     await page.waitForSelector('text=factory-good-role')

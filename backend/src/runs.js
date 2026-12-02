@@ -77,11 +77,12 @@ export async function compareRuns() {
                       WHERE run_id = l.run_id AND actor_id = 'agent-c'
                       GROUP BY 1, 2) d) AS decisions,
             (SELECT coalesce(json_agg(json_build_object(
-                      'table', table_name, 'action', action, 'rows', n)
-                      ORDER BY table_name, action), '[]')
-               FROM (SELECT table_name, action, sum(rows_affected)::int AS n
+                      'table', table_name, 'action', action, 'to', to_status, 'rows', n)
+                      ORDER BY table_name, action, to_status), '[]')
+               FROM (SELECT table_name, action, after->>'status' AS to_status,
+                            sum(rows_affected)::int AS n
                        FROM database_changes WHERE run_id = l.run_id
-                      GROUP BY 1, 2) c) AS changes,
+                      GROUP BY 1, 2, 3) c) AS changes,
             (SELECT coalesce(json_agg(json_build_object(
                       'severity', severity, 'title', title) ORDER BY created_at), '[]')
                FROM findings WHERE run_id = l.run_id

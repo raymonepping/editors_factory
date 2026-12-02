@@ -10,7 +10,7 @@
 # root, like every other routine Terraform apply in this project.
 
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.7" # `removed` blocks (secrets.tf)
   required_providers {
     vault = {
       source  = "hashicorp/vault"
@@ -23,7 +23,7 @@ terraform {
 }
 
 provider "vault" {
-  address         = var.vault_addr
+  address = var.vault_addr
   # Token supplied via VAULT_TOKEN env var (.secrets/vault/vault-admin-token)
   skip_tls_verify = false
   ca_cert_file    = var.vault_cacert
@@ -57,6 +57,5 @@ resource "vault_kv_secret_backend_v2" "secret" {
     vault_kv_secret_v2.oidc_client_secret,
     vault_kv_secret_v2.ldap_admin_password,
     vault_kv_secret_v2.keycloak_admin_password,
-    vault_kv_secret_v2.v3_jwt_signing_key,
   ]
 }
