@@ -4,7 +4,7 @@ The Factory shows how authority can expand across an agent delegation chain and 
 
 ## Guided path
 
-0. [START-HERE](../START-HERE.md) is the short list: from clone to running, and after a `git pull`.
+0. [START-HERE](../START-HERE.md) is the short list: from clone to running, and getting a new version (`make upgrade`).
 1. [Getting started](getting-started.md) prepares a clean checkout and starts the stack.
 2. [Architecture](architecture.md) explains the components and control flow; the [architecture diagram](architecture_diagram.md) maps the runtime, identity, credential, and evidence paths.
 3. [Security model](security-model.md) defines authority, credentials, and enforcement boundaries.

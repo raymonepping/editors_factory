@@ -161,9 +161,14 @@ done
 # Restore, with the stack down:
 for f in backups/volumes/*.tar; do
   v=$(basename "$f" .tar)
-  podman volume rm "$v" 2>/dev/null; podman volume create "$v" && podman volume import "$v" "$f"
+  podman volume rm "$v" 2>/dev/null
+  # The labels let Compose recognise the volume as its own again.
+  podman volume create --label com.docker.compose.project="${v%%_*}" \
+    --label com.docker.compose.volume="${v#*_}" "$v" && podman volume import "$v" "$f"
 done
 ```
+
+Without the two labels everything still works, but every `make up` warns: `volume "factory-vault_vault-1-data" already exists but was not created by Docker Compose`.
 
 The backup holds secrets in plain text (identity passwords, AppRole IDs). Keep it private, and delete it when it is no longer needed.
 

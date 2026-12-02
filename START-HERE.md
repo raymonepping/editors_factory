@@ -85,14 +85,13 @@ You need a Mac with Apple silicon, 32 GB of memory, 60 GB of free disk, and half
 
 Before a demo: plug in the power, and free the model's memory with `ollama stop qwen3.5:9b` (it grows over many runs). Then `make demo-bad`, `make reset`, `make demo-good`, `make reset`.
 
-## After a `git pull`
+## Getting a new version
 
-- [ ] **1.** Start it: `make up`
-- [ ] **2.** Get the new version running: `make update`
-- [ ] **3.** Check: `make status`
-- [ ] **4.** Look at the top of `CHANGELOG.md`. If a step is named there, do it.
+`make upgrade` does it all: it pulls the latest version from GitHub, lists what is new, starts the stacks, puts the new version into service and shows `make status`. Then look at the top of `CHANGELOG.md`. If a step is named there, do it.
 
-`git pull` alone changes nothing you can see. The old version keeps running until `make update`.
+It stops without changing anything if you edited files in this folder (your `.env` does not count), or if there is nothing new.
+
+Pulled by hand with `git pull`? That alone changes nothing you can see. Run `make up`, then `make update`.
 
 ## It does not work
 

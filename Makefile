@@ -6,7 +6,7 @@ STACKS       := vault infra identity ollama api agents ui
 PROJECT_ROOT := $(shell pwd)
 API_PORT     ?= 3001
 
-.PHONY: test-mandate help check verify-prereqs first-run update vault-approle-sync status storage ps images volumes compose-config \
+.PHONY: test-mandate help check verify-prereqs first-run upgrade update vault-approle-sync status storage ps images volumes compose-config \
 	network up down reset demo-bad demo-good \
 	identity-bootstrap identity-up identity-down identity-logs \
 	$(addsuffix -up,$(STACKS)) $(addsuffix -down,$(STACKS)) \
@@ -23,6 +23,9 @@ verify-prereqs: ## Check that this machine has everything The Factory needs (cha
 
 first-run: ## From a fresh clone to a running Factory (safe to run again; see START-HERE.md)
 	@./scripts/first-run.sh
+
+upgrade: ## Pull the latest version from GitHub and put it into service (stops on local edits)
+	@./scripts/upgrade.sh
 
 update: ## After a git pull: migrations, Vault database roles, rebuilt images, restarted services
 	@$(MAKE) --no-print-directory infra-migrate infra-configure-vault
@@ -127,8 +130,7 @@ identity-bootstrap: identity-up ## Run one-shot OpenLDAP seed and Keycloak realm
 vault-up: ## Start the Vault HA cluster and bootstrap it (idempotent)
 	@./scripts/compose.sh vault config --quiet
 	@$(MAKE) --no-print-directory network
-	@./scripts/vault-prepare.sh
-	@./scripts/vault-bootstrap.sh
+	@./scripts/vault-bootstrap.sh # runs vault-prepare.sh first
 	@# vault-rotator first: it keeps factory-api's secret-id valid in the shared
 	@# volume, which vault-agent reads on every login (CLAUDE.md gotchas #9, #12).
 	@./scripts/compose.sh vault up -d vault-rotator vault-agent
@@ -167,7 +169,7 @@ ollama-up: ## Start Ollama and pull the configured model (no container when OLLA
 	case "$$addr" in \
 	""|*factory-ollama*) ;; \
 	*) echo "OLLAMA_ADDR=$$addr: using that Ollama, factory-ollama stays down."; \
-	   ./scripts/compose.sh ollama down || exit $$?; \
+	   if podman container exists factory-ollama; then ./scripts/compose.sh ollama down || exit $$?; fi; \
 	   OLLAMA_API_URL=$$(echo "$$addr" | sed 's/host\.[a-z]*\.internal/127.0.0.1/') ./scripts/ollama-pull.sh; exit $$? ;; \
 	esac; \
 	./scripts/compose.sh ollama config --quiet && \
